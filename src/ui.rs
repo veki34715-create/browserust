@@ -2,12 +2,49 @@ use super::*;
 const CORAL: Color32 = Color32::from_rgb(255, 154, 107);
 const INK: Color32 = Color32::from_rgb(20, 25, 34);
 fn action(ui: &mut Ui, s: &str, tip: &str) -> bool {
-    ui.add_sized(
-        [32., 32.],
-        Button::new(RichText::new(s).size(18.)).frame(false),
-    )
-    .on_hover_text(tip)
-    .clicked()
+    let r = ui.add_sized([32., 32.], Button::new("").frame(false));
+    let center = r.rect.center();
+    let painter = ui.painter();
+    let color = if r.hovered() {
+        CORAL
+    } else {
+        ui.visuals().text_color()
+    };
+    let line = Stroke::new(1.7_f32, color);
+    match s {
+        "←" | "→" => {
+            let d = if s == "←" { 1. } else { -1. };
+            let tip = center - vec2(d * 7., 0.);
+            painter.line_segment([tip, center + vec2(d * 7., 0.)], line);
+            for y in [-6., 6.] {
+                painter.line_segment([tip, center + vec2(-d, y)], line);
+            }
+        }
+        "⋯" => {
+            for x in [-6., 0., 6.] {
+                painter.circle_filled(center + vec2(x, 0.), 1.8, color);
+            }
+        }
+        "☰" => {
+            painter.rect_stroke(
+                Rect::from_center_size(center, vec2(18., 15.)),
+                3.,
+                line,
+                StrokeKind::Inside,
+            );
+            painter.line_segment([center + vec2(-3., -7.), center + vec2(-3., 7.)], line);
+        }
+        _ => {
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                s,
+                FontId::proportional(18.),
+                if s == "★" { CORAL } else { color },
+            );
+        }
+    }
+    r.on_hover_text(tip).clicked()
 }
 fn label(s: &str) -> String {
     url::Url::parse(s)
@@ -48,6 +85,17 @@ impl Browser {
             Color32::from_rgb(228, 232, 240)
         } else {
             Color32::from_rgb(44, 54, 70)
+        };
+        vis.widgets.inactive.weak_bg_fill = vis.widgets.inactive.bg_fill;
+        vis.weak_text_color = Some(if light {
+            Color32::from_rgb(85, 97, 116)
+        } else {
+            Color32::from_rgb(160, 174, 195)
+        });
+        vis.widgets.inactive.fg_stroke.color = if light {
+            INK
+        } else {
+            Color32::from_rgb(221, 227, 236)
         };
         c.set_visuals(vis);
         c.style_mut(|s| {
@@ -262,10 +310,14 @@ impl Browser {
                     if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                         self.address = self.tabs[self.active].url.clone()
                     }
-                    if (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
-                        || ui.button("Go").clicked()
-                    {
+                    let go = ui.button("Go");
+                    if (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) || go.clicked() {
                         self.go(&self.address.clone())
+                    } else if !self.editing
+                        && !go.is_pointer_button_down_on()
+                        && !self.tabs[self.active].url.is_empty()
+                    {
+                        self.address.clone_from(&self.tabs[self.active].url);
                     }
                     let star = if self.data.bookmarks.contains(&self.tabs[self.active].url) {
                         "★"
@@ -351,7 +403,7 @@ impl Browser {
         ui.weak(if private {
             "No local history or session restore. Downloads stay on disk."
         } else {
-            "Type in the address bar or open a shortcut."
+            "Search above or choose a shortcut."
         });
         ui.add_space(26.);
         let shortcuts = [
@@ -411,7 +463,7 @@ impl Browser {
             });
         });
         ui.separator();
-        ui.with_layout(Layout::top_down(Align::Min),|ui|{
+        ui.with_layout(Layout::top_down(Align::Min), |ui| {
  match self.panel{
  Panel::Settings=>{
  let t=&mut self.tabs[self.active];

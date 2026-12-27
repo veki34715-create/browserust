@@ -21,7 +21,7 @@ Package: browserust
 Version: 1.0.0
 Architecture: amd64
 Maintainer: Browserust <veki34715-create@users.noreply.github.com>
-Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64, libgl1, libx11-6, libc6 (>= 2.39)
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64, libxkbcommon-x11-0, libgl1, libx11-6, libc6 (>= 2.39)
 Description: Desktop browser with a native Rust interface
 CONTROL
   dpkg-deb --root-owner-group --build "$root" dist/Browserust-1.0.0-Ubuntu24-amd64.deb
@@ -54,3 +54,4 @@ PLIST
   pkgbuild --component Browserust.app --install-location /Applications "dist/Browserust-1.0.0-macOS-$(uname -m).pkg"
   "$app/MacOS/browserust" --smoke-test
 fi
+

@@ -1,5 +1,8 @@
 name: Desktop
-on: [push, workflow_dispatch]
+on:
+  workflow_dispatch:
+  push:
+    paths-ignore: ['**.md','assets/preview.png']
 permissions:
   contents: read
 jobs:
@@ -12,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev xvfb xauth libgl1-mesa-dri
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev xvfb xauth libxkbcommon-x11-0 libgl1-mesa-dri
       - run: rustup update stable --no-self-update && rustup default stable
         shell: bash
       - uses: Swatinem/rust-cache@v2
@@ -30,10 +33,16 @@ jobs:
           $installer = Get-ChildItem dist/*.exe
           $setup = Start-Process $installer.FullName -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
           if ($setup.ExitCode) { throw 'Setup failed' }
+          Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z -OutFile mesa.7z
+          if ((Get-FileHash mesa.7z).Hash -ne '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c') { throw 'Mesa checksum mismatch' }
+          7z e mesa.7z 'x64/*.dll' "-o$env:LOCALAPPDATA\Programs\Browserust" -y
+          if ($LASTEXITCODE) { throw 'Mesa extraction failed' }
           $test = Start-Process "$env:LOCALAPPDATA\Programs\Browserust\browserust.exe" -ArgumentList '--smoke-test' -PassThru -Wait
-          if ($test.ExitCode) { throw 'Load test failed' }
+          if ($test.ExitCode) { throw "Load test failed $($test.ExitCode)" }
       - uses: actions/upload-artifact@v4
         with:
           name: Browserust-${{ matrix.os }}
           path: dist/*
           if-no-files-found: error
+
+
