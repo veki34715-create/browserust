@@ -247,21 +247,29 @@ pub struct Theme {
     pub line: Color32,
     pub accent: Color32,
     pub hover: Color32,
+    pub clock: Color32,
+    pub tile: Color32,
+    pub search: Color32,
+}
+pub fn ink_on(surface: Color32) -> Color32 {
+    if surface.intensity() > 0.54 {
+        rgb(0x171820)
+    } else {
+        WHITE
+    }
+}
+// Keep the designer and its reset control legible even when importing a
+// palette with identical toolbar, text and label colors.
+pub fn legible(color: Color32, surface: Color32) -> Color32 {
+    if (surface.intensity() - color.intensity()).abs() < 0.28 {
+        ink_on(surface)
+    } else {
+        color
+    }
 }
 impl Browser {
     pub fn theme(&self) -> Theme {
-        let light = self.data.light;
-        let tint = |d, l| rgb(if light { l } else { d });
-        Theme {
-            top: tint(0x11151c, 0xe3e8ef),
-            bar: tint(0x212732, 0xffffff),
-            field: tint(0x121720, 0xf1f4f8),
-            fg: tint(0xf1f2f6, 0x1b1f26),
-            dim: tint(0xb6c1d3, 0x56637a),
-            line: tint(0x363e4b, 0xdce3ec),
-            accent: rgb(ACCENTS[self.data.accent % ACCENTS.len()]),
-            hover: tint(0x303946, 0xe6ecf5),
-        }
+        self.data.palette().into()
     }
 }
 pub fn toggle(ui: &mut Ui, t: Theme, label: &str, value: &mut bool) -> bool {
@@ -286,7 +294,7 @@ pub fn toggle(ui: &mut Ui, t: Theme, label: &str, value: &mut bool) -> bool {
     ui.painter().circle_filled(
         at + vec2(if *value { 7.5 } else { -7.5 }, 0.),
         7.,
-        if *value { rgb(0x141923) } else { WHITE },
+        ink_on(s),
     );
     left(
         ui.painter(),

@@ -17,6 +17,9 @@ const VIEWS: &[(&str, f32, f32)] = &[
     ("address", 1180., 660.),
     ("split", 1360., 790.),
     ("privacy", 1160., 735.),
+    ("themes", 1280., 850.),
+    ("vault", 1280., 820.),
+    ("protection", 1280., 820.),
     ("settings", 1130., 735.),
     ("menu", 1210., 755.),
     ("quick", 1200., 760.),
@@ -110,6 +113,9 @@ impl Browser {
                 self.panel(Panel::Groups);
             }
             "privacy" => self.panel(Panel::Privacy),
+            "themes" => self.panel(Panel::Themes),
+            "protection" => self.panel(Panel::Protection),
+            "vault" => self.panel(Panel::Vault),
             "library" => {
                 load_library(self);
                 self.data.bar = true;
@@ -154,6 +160,18 @@ impl Browser {
                     self.tabs[self.active].title = link.name;
                 }
                 self.open(String::new(), false);
+                if key == "vertical" {
+                    let pages = defaults();
+                    self.data.groups.push(TabGroup {
+                        name: "Research".into(),
+                        pages: vec![pages[1].clone(), pages[4].clone()],
+                    });
+                    self.data.groups.push(TabGroup {
+                        name: "Weekend".into(),
+                        pages: vec![pages[0].clone(), pages[3].clone()],
+                    });
+                    self.rail_group = Some("Research".into());
+                }
                 if key == "tab-tools" {
                     self.menu_tab = 1;
                     self.panel(Panel::TabTools)

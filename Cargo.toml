@@ -1,6 +1,6 @@
 [package]
 name = "browserust"
-version = "1.1.0"
+version = "1.2.0"
 license = "MIT"
 edition = "2024"
 description = "Local-first desktop browser"
@@ -10,6 +10,10 @@ repository = "https://github.com/veki34715-create/browserust"
 screenshots = []
 
 [dependencies]
+argon2 = { version = "0.5.3", features = ["zeroize"] }
+chacha20poly1305 = "0.10.1"
+zeroize = { version = "1.8", features = ["derive"] }
+getrandom = "0.3"
 eframe = { version = "0.33", default-features = false, features = ["glow","default_fonts","x11"] }
 wry = { version = "0.58.2", features = ["devtools"] }
 chrono = "0.4"
@@ -41,5 +45,7 @@ windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+objc2-web-kit = {version="0.3",default-features=false,features=["WKContentRuleListStore","WKContentRuleList","WKUserContentController","block2"]}
+block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSString","NSObject"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication","NSMenu","NSMenuItem","NSEvent"] }

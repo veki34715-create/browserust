@@ -326,10 +326,28 @@ impl Browser {
             x += 33.;
         }
         let mut end = r.right() - 5.;
+        let protected = self.blocker.error().is_none()
+            && self
+                .data
+                .protection
+                .enabled_for(&self.tabs[self.active].url);
         for (name, tip, panel) in [
             ("ellipsis", "Browser menu", Panel::Menu),
             ("library", "Bookmarks  Ctrl+Shift+O", Panel::Bookmarks),
             ("download", "Downloads  Ctrl+J", Panel::Downloads),
+            (
+                if protected {
+                    "shield-check"
+                } else {
+                    "shield-off"
+                },
+                if protected {
+                    "Ad blocker on"
+                } else {
+                    "Ad blocker inactive"
+                },
+                Panel::Protection,
+            ),
             ("history", "History  Ctrl+H", Panel::History),
             ("book-open", "Reading list", Panel::Reading),
             ("settings", "Settings", Panel::Settings),
@@ -350,7 +368,7 @@ impl Browser {
                 name,
                 tip,
                 if name == "ellipsis" { 21. } else { 18. },
-                if active && !self.data.light {
+                if (active || (panel == Panel::Protection && protected)) && !self.data.light {
                     t.accent
                 } else {
                     t.fg

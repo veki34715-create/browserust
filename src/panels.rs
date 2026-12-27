@@ -17,7 +17,7 @@ pub(super) fn field(ui: &mut Ui, s: &mut String, hint: &str) -> Response {
 }
 pub(super) fn primary(ui: &mut Ui, s: &str, color: Color32) -> bool {
     ui.add(
-        Button::new(RichText::new(s).font(bold(14.)).color(rgb(0x171820)))
+        Button::new(RichText::new(s).font(bold(14.)).color(ink_on(color)))
             .fill(color)
             .corner_radius(8),
     )
@@ -85,7 +85,38 @@ impl Browser {
             }
         }
         u.separator();
-        ScrollArea::vertical().show(&mut u, |ui| self.tab_list(ui, true));
+        let groups_first = !compact && !self.data.groups.is_empty();
+        let available = u.available_height();
+        if groups_first {
+            ScrollArea::vertical()
+                .id_salt("saved-groups")
+                .max_height(available * 0.45)
+                .auto_shrink([false, true])
+                .show(&mut u, |ui| self.rail_groups(ui));
+            u.separator();
+            hint(&mut u, "Open tabs");
+        }
+        let max_height = (u.available_height() - if groups_first { 0. } else { 51. }).max(32.);
+        ScrollArea::vertical()
+            .id_salt("open-tabs")
+            .max_height(max_height)
+            .auto_shrink([false, false])
+            .show(&mut u, |ui| self.tab_list(ui, true));
+        if !groups_first {
+            u.separator();
+            if compact {
+                let (area, _) = u.allocate_exact_size(vec2(38., 32.), Sense::hover());
+                if self
+                    .art
+                    .button(&mut u, area, "layers", "Tab groups", 18., t.fg)
+                    .clicked()
+                {
+                    self.panel(Panel::Groups);
+                }
+            } else {
+                self.rail_groups(&mut u);
+            }
+        }
         if !compact {
             let grip = Rect::from_min_size(r.right_top() - vec2(6., 0.), vec2(6., r.height()));
             let h = ui
@@ -114,6 +145,9 @@ impl Browser {
         p.line_segment([r.left_top(), r.left_bottom()], Stroke::new(1_f32, t.line));
         let (glyph, title) = match self.panel {
             Panel::Menu => ("compass", "Browserust"),
+            Panel::Themes => ("palette", "Theme designer"),
+            Panel::Protection => ("shield-check", "Ad blocker"),
+            Panel::Vault => ("lock-keyhole", "Password vault"),
             Panel::Bookmarks => ("star", "Bookmarks"),
             Panel::Groups => ("layers", "Tab groups"),
             Panel::History => ("history", "History"),
@@ -194,6 +228,9 @@ impl Browser {
                 ui.set_width(ui.available_width());
                 match self.panel {
                     Panel::Menu => self.menu(ui),
+                    Panel::Themes => self.theme_designer(ui),
+                    Panel::Protection => self.protection_panel(ui),
+                    Panel::Vault => self.vault_panel(ui),
                     Panel::Groups => self.group_list(ui),
                     Panel::Tabs => {
                         if self.query_field(ui) {
@@ -348,6 +385,7 @@ impl Browser {
         ui.separator();
         for (glyph, name, key, p) in [
             ("layers", "Tab groups", "", Panel::Groups),
+            ("lock-keyhole", "Password vault", "", Panel::Vault),
             ("star", "Bookmarks", "Ctrl+Shift+O", Panel::Bookmarks),
             ("history", "History", "Ctrl+H", Panel::History),
             ("download", "Downloads", "Ctrl+J", Panel::Downloads),
@@ -703,6 +741,7 @@ impl Browser {
             ),
             ("palette", "Appearance and shortcuts", "", Panel::Customize),
             ("shield-check", "Privacy and site data", "", Panel::Privacy),
+            ("lock-keyhole", "Password vault", "", Panel::Vault),
         ] {
             if self.row(ui, glyph, label, tail) {
                 self.panel(p);
@@ -821,6 +860,38 @@ impl Browser {
             self.sleep_others();
             self.flash("Background tabs unloaded")
         }
+        if !self.data.economy {
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                let mut saver = !self.data.keep_running;
+                if toggle(ui, t, "Pause idle pages", &mut saver) {
+                    self.data.keep_running = !saver;
+                    self.dirty = true;
+                }
+                #[cfg(windows)]
+                hint(
+                    ui,
+                    "After 30 seconds, pause unpinned, silent pages in place. Select one to resume.",
+                );
+                #[cfg(target_os = "macos")]
+                hint(
+                    ui,
+                    "WebKit schedules inactive pages on supported systems. Applies to new tabs.",
+                );
+            }
+            if toggle(
+                ui,
+                t,
+                "Keep 3 recent tabs ready",
+                &mut self.data.limit_background,
+            ) {
+                self.dirty = true;
+            }
+            hint(
+                ui,
+                "Unload older background pages after 30 seconds. Pinned tabs and split views stay open.",
+            );
+        }
         if toggle(ui, t, "Unload on every tab switch", &mut self.data.economy) {
             self.dirty = true;
             if self.data.economy {
@@ -851,7 +922,7 @@ impl Browser {
                     a.center(),
                     s,
                     bold(13.),
-                    if on { rgb(0x171820) } else { t.fg },
+                    if on { ink_on(t.accent) } else { t.fg },
                 );
                 if h.clicked() {
                     self.data.idle_minutes = m;
@@ -901,6 +972,26 @@ impl Browser {
     }
     fn privacy(&mut self, ui: &mut Ui) {
         let t = self.theme();
+        hint(
+            ui,
+            "No Browserust account, telemetry or cloud sync. Sites and your OS web engine have their own network settings.",
+        );
+        if self.row(
+            ui,
+            "shield-ban",
+            "Ad blocker",
+            if self.data.protection.disabled {
+                "Off"
+            } else {
+                "On"
+            },
+        ) {
+            self.panel(Panel::Protection)
+        }
+        if self.row(ui, "lock-keyhole", "Password vault", "Local") {
+            self.panel(Panel::Vault)
+        }
+        ui.separator();
         section(ui, "Browsing data");
         self.dirty |= toggle(ui, t, "Pause browsing history", &mut self.data.forget);
         self.dirty |= toggle(
@@ -1009,6 +1100,9 @@ impl Browser {
     }
     fn custom(&mut self, ui: &mut Ui) {
         let t = self.theme();
+        if self.row(ui, "palette", "Theme designer", "") {
+            self.panel(Panel::Themes);
+        }
         section(ui, "Wallpaper");
         self.gallery(ui);
         ui.separator();
@@ -1025,7 +1119,7 @@ impl Browser {
             let h = ui
                 .interact(a, ui.id().with(("theme", i)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
-            if light == self.data.light || h.hovered() {
+            if (self.data.themes.active.is_none() && light == self.data.light) || h.hovered() {
                 ui.painter().rect_filled(a, 8., t.hover);
             }
             self.art
@@ -1038,6 +1132,8 @@ impl Browser {
                 t.fg,
             );
             if h.clicked() {
+                self.data.themes.active = None;
+                self.designer = Default::default();
                 self.data.light = light;
                 self.dirty = true;
             }
@@ -1048,12 +1144,12 @@ impl Browser {
             for (i, col) in ACCENTS.iter().enumerate() {
                 let (r, h) = ui.allocate_exact_size(vec2(32., 34.), Sense::click());
                 ui.painter().circle_filled(r.center(), 12., rgb(*col));
-                if self.data.accent == i {
+                if t.accent == rgb(*col) {
                     self.art
                         .icon(ui.painter(), "check", r.center(), 18., rgb(0x171821))
                 }
                 if h.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    self.data.accent = i;
+                    self.pick_accent(i);
                     self.dirty = true;
                 }
             }

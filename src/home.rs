@@ -2,10 +2,8 @@ use super::*;
 use chrono::{Local, Timelike};
 use scenes::SCENES;
 
-const INK: Color32 = Color32::from_rgb(27, 32, 41);
-const MUTED: Color32 = Color32::from_rgb(92, 100, 114);
-
-fn glass(p: &Painter, r: Rect, radius: u8, hover: bool) {
+fn glass(p: &Painter, r: Rect, radius: u8, hover: bool, base: Color32) {
+    let ink = ink_on(base);
     p.add(
         Shadow {
             offset: [0, 5],
@@ -19,18 +17,15 @@ fn glass(p: &Painter, r: Rect, radius: u8, hover: bool) {
         r,
         radius,
         if hover {
-            Color32::from_rgba_unmultiplied(51, 60, 78, 230)
+            base.lerp_to_gamma(ink, 0.16).gamma_multiply_u8(230)
         } else {
-            Color32::from_rgba_unmultiplied(14, 22, 36, 173)
+            base.gamma_multiply_u8(if ink == WHITE { 173 } else { 214 })
         },
     );
     p.rect_stroke(
         r,
         radius,
-        Stroke::new(
-            1_f32,
-            Color32::from_white_alpha(if hover { 99 } else { 45 }),
-        ),
+        Stroke::new(1_f32, ink.gamma_multiply_u8(if hover { 99 } else { 45 })),
         StrokeKind::Inside,
     );
 }
@@ -38,7 +33,7 @@ fn glass(p: &Painter, r: Rect, radius: u8, hover: bool) {
 fn lit_text(p: &Painter, at: Pos2, s: &str, f: FontId, fg: Color32) {
     let g = p.layout_no_wrap(s.to_owned(), f, fg);
     let pos = at - g.size() * 0.5;
-    if fg == WHITE {
+    if fg.intensity() > 0.6 {
         p.galley_with_override_text_color(
             pos + vec2(0., 1.5),
             g.clone(),
@@ -88,11 +83,19 @@ impl Browser {
         self.wallpaper(ui, r);
         let p = ui.painter().clone();
         let private = self.tabs[self.active].private;
-        let fg = if self.data.plain && !private {
-            self.theme().fg
-        } else {
+        let theme = self.theme();
+        let fg = if private {
             WHITE
+        } else if self.data.plain {
+            legible(theme.clock, theme.field)
+        } else {
+            theme.clock
         };
+        if !self.data.plain && !private && fg.intensity() < 0.45 {
+            // Lighten the photo behind dark clock and shortcut text.
+            p.rect_filled(r, 0., Color32::from_white_alpha(120));
+        }
+
         if private {
             p.rect_filled(r, 0., Color32::from_rgba_unmultiplied(28, 16, 58, 189));
         }
@@ -149,7 +152,7 @@ impl Browser {
                     fg,
                 )
             }
-            if fg == WHITE {
+            if fg.intensity() > 0.6 {
                 p.galley_with_override_text_color(
                     origin + vec2(0., 2.),
                     g.clone(),
@@ -204,6 +207,8 @@ impl Browser {
 
     fn home_search(&mut self, ui: &mut Ui, area: Rect) -> bool {
         let p = ui.painter().clone();
+        let surface = self.theme().search;
+        let ink = ink_on(surface);
         let id = ui.id().with(("home-input", self.tabs[self.active].id));
         let focus = ui.memory(|m| m.has_focus(id));
         let engaged = !self.home_input.trim().is_empty();
@@ -228,7 +233,7 @@ impl Browser {
         p.rect_filled(
             area,
             30.,
-            Color32::from_white_alpha(if focus || hover { 255 } else { 242 }),
+            surface.gamma_multiply_u8(if focus || hover { 255 } else { 242 }),
         );
         let start = area.left_center();
         let icon = if self.tabs[self.active].private {
@@ -236,7 +241,7 @@ impl Browser {
         } else {
             "search"
         };
-        self.art.icon(&p, icon, start + vec2(29., 0.), 21., INK);
+        self.art.icon(&p, icon, start + vec2(29., 0.), 21., ink);
         let end = area.right_center();
         let wide = area.width() > 470.;
         let picker_width = if wide { 155. } else { 70. };
@@ -247,8 +252,8 @@ impl Browser {
                 .max_rect(edit)
                 .layout(Layout::left_to_right(Align::Center)),
         );
-        sub.visuals_mut().text_cursor.stroke.color = INK;
-        sub.visuals_mut().selection.bg_fill = rgb(0xc3dcff);
+        sub.visuals_mut().text_cursor.stroke.color = ink;
+        sub.visuals_mut().selection.bg_fill = surface.lerp_to_gamma(ink, 0.21);
         let editor = TextEdit::singleline(&mut self.home_input)
             .id(id)
             .hint_text(
@@ -257,11 +262,11 @@ impl Browser {
                 } else {
                     "Search the web"
                 })
-                .color(MUTED),
+                .color(ink.lerp_to_gamma(surface, 0.3)),
             )
             .font(FontId::proportional(if wide { 16. } else { 14. }))
             .frame(false)
-            .text_color(INK)
+            .text_color(ink)
             .margin(Margin::ZERO)
             .desired_width(edit.width())
             .show(&mut sub)
@@ -286,9 +291,13 @@ impl Browser {
             p.circle_filled(
                 at,
                 area.height() * 0.355,
-                if hit.hovered() { rgb(0x424e66) } else { INK },
+                if hit.hovered() {
+                    ink.lerp_to_gamma(surface, 0.20)
+                } else {
+                    ink
+                },
             );
-            self.art.icon(&p, "arrow-right", at, 21., WHITE);
+            self.art.icon(&p, "arrow-right", at, 21., surface);
             submit = hit.clicked()
         } else {
             let rect = Rect::from_min_max(
@@ -300,17 +309,17 @@ impl Browser {
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text("Switch search engine");
             if hit.hovered() || self.engine_picker {
-                p.rect_filled(rect, 24., rgb(0xe4e8f0));
+                p.rect_filled(rect, 24., surface.lerp_to_gamma(ink, 0.1));
             }
             let x = rect.left_center();
             let (name, url) = SEARCH[self.data.search];
             p.line_segment(
                 [x - vec2(0., 11.), x + vec2(0., 11.)],
-                Stroke::new(1_f32, rgb(0xd3d7de)),
+                Stroke::new(1_f32, surface.lerp_to_gamma(ink, 0.18)),
             );
-            self.art.mark(&p, url, x + vec2(21., 0.), 21., INK);
+            self.art.mark(&p, url, x + vec2(21., 0.), 21., ink);
             if wide {
-                left(&p, x + vec2(37., 0.), name, bold(13.), INK, 91.);
+                left(&p, x + vec2(37., 0.), name, bold(13.), ink, 91.);
             }
             self.art.icon(
                 &p,
@@ -321,7 +330,7 @@ impl Browser {
                 },
                 rect.right_center() - vec2(17., 0.),
                 15.,
-                MUTED,
+                ink.lerp_to_gamma(surface, 0.3),
             );
             if hit.clicked() {
                 self.engine_picker = !self.engine_picker;
@@ -397,6 +406,8 @@ impl Browser {
             vec2(213., height * SEARCH.len() as f32 + 10.),
         );
         let p = ui.painter().clone();
+        let surface = self.theme().search;
+        let ink = ink_on(surface);
         p.add(
             Shadow {
                 offset: [0, 7],
@@ -406,7 +417,7 @@ impl Browser {
             }
             .as_shape(a, 16),
         );
-        p.rect_filled(a, 16., WHITE);
+        p.rect_filled(a, 16., surface);
         for (i, (s, url)) in SEARCH.iter().enumerate() {
             let row = Rect::from_min_size(
                 a.min + vec2(5., 5. + height * i as f32),
@@ -416,21 +427,21 @@ impl Browser {
                 .interact(row, ui.id().with(("engine", i)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
             if hit.hovered() || self.data.search == i {
-                p.rect_filled(row, 10., rgb(0xeef1f6));
+                p.rect_filled(row, 10., surface.lerp_to_gamma(ink, 0.08));
             }
             self.art
-                .mark(&p, url, row.left_center() + vec2(20., 0.), 18., INK);
+                .mark(&p, url, row.left_center() + vec2(20., 0.), 18., ink);
             left(
                 &p,
                 row.left_center() + vec2(37., 0.),
                 s,
                 bold(13.),
-                INK,
+                ink,
                 128.,
             );
             if self.data.search == i {
                 self.art
-                    .icon(&p, "check", row.right_center() - vec2(18., 0.), 17., INK)
+                    .icon(&p, "check", row.right_center() - vec2(18., 0.), 17., ink)
             }
             if hit.clicked() {
                 self.data.search = i;
@@ -450,6 +461,8 @@ impl Browser {
     }
     fn speed_dial(&mut self, ui: &mut Ui, m: LayoutMetrics, fg: Color32) {
         let p = ui.painter().clone();
+        let tile_color = self.theme().tile;
+        let ink = ink_on(tile_color);
         let links = self.data.shortcuts.clone().unwrap_or_default();
         let count = (links.len() + 1).min(8);
         let step = ((m.field.width() - 4.) / count as f32).min(94.);
@@ -485,12 +498,12 @@ impl Browser {
             let tile = center(at - vec2(0., level * 3.), side, side);
             let add = i >= links.len();
             let hovered = hit.hovered() || hit.dragged();
-            glass(&p, tile, (side * 0.32) as u8, hovered);
+            glass(&p, tile, (side * 0.32) as u8, hovered, tile_color);
             if add {
-                self.art.icon(&p, "plus", tile.center(), side * 0.46, WHITE)
+                self.art.icon(&p, "plus", tile.center(), side * 0.46, ink)
             } else {
                 self.art
-                    .mark(&p, &links[i].url, tile.center(), side * 0.52, WHITE)
+                    .mark(&p, &links[i].url, tile.center(), side * 0.52, ink)
             }
             if label {
                 let name = if add { "Add" } else { &links[i].name };
@@ -500,7 +513,7 @@ impl Browser {
                 job.wrap.break_anywhere = true;
                 let g = p.layout_job(job);
                 let top = at + vec2(-g.size().x / 2., side * 0.5 + 8.);
-                if fg == WHITE {
+                if fg.intensity() > 0.6 {
                     p.galley_with_override_text_color(
                         top + vec2(0., 1.),
                         g.clone(),
@@ -525,7 +538,7 @@ impl Browser {
                 && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
             {
                 let j = (((pos.x - point(0).x) / step).round() as usize).min(links.len() - 1);
-                p.circle_filled(point(j) + vec2(0., -side * 0.5 - 9.), 3., WHITE);
+                p.circle_filled(point(j) + vec2(0., -side * 0.5 - 9.), 3., fg);
                 if hit.drag_stopped() && (pos.y - y).abs() < side * 1.5 {
                     drag = Some((i, j))
                 }
@@ -548,6 +561,8 @@ impl Browser {
     }
     fn home_footer(&mut self, ui: &mut Ui, r: Rect, fg: Color32, private: bool) {
         let p = ui.painter().clone();
+        let tile_color = self.theme().tile;
+        let ink = ink_on(tile_color);
         let y = r.bottom() - if r.height() < 420. { 26. } else { 36. };
         let wide = r.width() > 565.;
         if !self.data.plain && wide {
@@ -605,22 +620,22 @@ impl Browser {
         let hit = ui
             .interact(a, ui.id().with("customize"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
-        glass(&p, a, 18, hit.hovered() || self.panel == Panel::Customize);
+        glass(
+            &p,
+            a,
+            18,
+            hit.hovered() || matches!(self.panel, Panel::Customize | Panel::Themes),
+            tile_color,
+        );
         self.art.icon(
             &p,
             "sliders-horizontal",
             a.left_center() + vec2(if wide { 21. } else { 18. }, 0.),
             16.,
-            WHITE,
+            ink,
         );
         if wide {
-            text(
-                &p,
-                a.center() + vec2(12., 0.),
-                "Customize",
-                bold(13.),
-                WHITE,
-            );
+            text(&p, a.center() + vec2(12., 0.), "Customize", bold(13.), ink);
         }
         if hit.clicked() {
             self.panel(Panel::Customize)
@@ -633,7 +648,7 @@ impl Browser {
             let focus = ui
                 .interact(b, ui.id().with("clean"), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
-            glass(&p, b, 18, focus.hovered());
+            glass(&p, b, 18, focus.hovered(), tile_color);
             self.art.icon(
                 &p,
                 if self.data.clean_home {
@@ -643,7 +658,7 @@ impl Browser {
                 },
                 b.center(),
                 17.,
-                WHITE,
+                ink,
             );
             if !self.data.groups.is_empty() && !self.data.clean_home && r.width() > 350. {
                 let d = b.translate(vec2(-46., 0.));
@@ -651,8 +666,8 @@ impl Browser {
                     .interact(d, ui.id().with("groups"), Sense::click())
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text("Open tab groups");
-                glass(&p, d, 18, groups.hovered());
-                self.art.icon(&p, "layers", d.center(), 17., WHITE);
+                glass(&p, d, 18, groups.hovered(), tile_color);
+                self.art.icon(&p, "layers", d.center(), 17., ink);
                 if groups.clicked() {
                     self.panel(Panel::Groups)
                 }

@@ -14,6 +14,10 @@ pub struct Smoke {
     started: Instant,
     step: u8,
     origin: String,
+    wake: Option<Instant>,
+    cold: Option<Instant>,
+    checks: u8,
+    probe: Option<Receiver<Duration>>,
 }
 
 fn serve(mut stream: std::net::TcpStream) -> std::io::Result<()> {
@@ -33,6 +37,14 @@ fn serve(mut stream: std::net::TcpStream) -> std::io::Result<()> {
             has_cookie = true;
         }
     }
+    if path == "/ad.js" {
+        let js = "window.probeReceived = true;";
+        return write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/javascript\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{js}",
+            js.len()
+        );
+    }
     let title = match path {
         "/start" => "Start",
         "/next" if has_cookie => "Next",
@@ -45,8 +57,16 @@ fn serve(mut stream: std::net::TcpStream) -> std::io::Result<()> {
     } else {
         ""
     };
+    let script = if path.starts_with("/probe") {
+        format!(
+            r#"<script src="http://localhost:{}/ad.js"></script><script>document.title = 'Browserust ' + (window.probeReceived ? 'Allowed' : 'Blocked');</script>"#,
+            stream.local_addr()?.port()
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
-        "<!doctype html><meta charset=utf-8><title>Browserust {title}</title><h1>{title}</h1><a href='/next'>Continue</a>"
+        "<!doctype html><meta charset=utf-8><title>Browserust {title}</title>{script}<h1>{title}</h1><a href='/next'>Continue</a>"
     );
     write!(
         stream,
@@ -67,6 +87,10 @@ impl Smoke {
             started: Instant::now(),
             step: 0,
             origin,
+            wake: None,
+            cold: None,
+            checks: 0,
+            probe: None,
         }
     }
     pub fn start_url(&self) -> String {
@@ -158,9 +182,14 @@ impl Browser {
                     finish(33);
                     return;
                 }
+                self.smoke.as_mut().unwrap().cold = Some(Instant::now());
                 self.select(0);
             }
             6 if ready("Next", "next") => {
+                println!(
+                    "Unloaded page to native load and title events: {:.2} ms",
+                    test.cold.unwrap().elapsed().as_secs_f64() * 1000.
+                );
                 self.close(1);
                 self.reopen();
             }
@@ -190,8 +219,64 @@ impl Browser {
                 self.exit_split()
             }
             9 if self.tabs.iter().filter(|t| t.visible).count() == 1 => {
+                self.tabs[0].pinned = false;
+                self.tabs[0].inactive = Some(Instant::now() - Duration::from_secs(31));
+            }
+            10 if !cfg!(windows) || self.tabs[0].pause.paused() => {
+                self.smoke.as_mut().unwrap().wake = Some(Instant::now());
+                self.select(0);
+            }
+            11 if tab.visible && !tab.pause.paused() && ready("Next", "next") => {
+                let (tx, rx) = channel();
+                let start = test.wake.unwrap();
+                let repaint = c.clone();
+                let _ = tab.view.as_ref().unwrap().evaluate_script_with_callback(
+                    "document.title === 'Browserust Next'",
+                    move |result| {
+                        if result == "true" || result == "1" {
+                            let _ = tx.send(start.elapsed());
+                        }
+                        repaint.request_repaint();
+                    },
+                );
+                self.smoke.as_mut().unwrap().probe = Some(rx);
+            }
+            12 => {
+                let Ok(elapsed) = test.probe.as_ref().unwrap().try_recv() else {
+                    return;
+                };
                 println!(
-                    "Browserust engine, navigation, storage isolation, split view, unload and restore checks passed."
+                    "Warm page to live script callback: {:.2} ms",
+                    elapsed.as_secs_f64() * 1000.
+                );
+                if cfg!(windows) && test.checks < 4 {
+                    let s = self.smoke.as_mut().unwrap();
+                    s.checks += 1;
+                    s.step = 9;
+                    self.select(1);
+                    c.request_repaint();
+                    return;
+                }
+                self.go(&format!("{origin}/probe-blocked"));
+            }
+            13 if ready("Blocked", "probe-blocked") => {
+                self.data.protection.disabled = true;
+                self.blocker.configure(&self.data.protection);
+            }
+            14 if self.blocker.ready() => self.go(&format!("{origin}/probe-allowed")),
+            15 if ready("Allowed", "probe-allowed") => {
+                self.data.protection.disabled = false;
+                self.blocker.configure(&self.data.protection);
+            }
+            16 if self.blocker.ready() => self.go(&format!("{origin}/probe-reenabled")),
+            17 if ready("Blocked", "probe-reenabled") => {
+                self.data.protection.exceptions = vec!["127.0.0.1".into()];
+                self.blocker.configure(&self.data.protection);
+            }
+            18 if self.blocker.ready() => self.go(&format!("{origin}/probe-exempt")),
+            19 if ready("Allowed", "probe-exempt") => {
+                println!(
+                    "Browserust engine, navigation, storage isolation, split view, unload, restore, resume and content filter checks passed."
                 );
                 finish(0);
                 return;

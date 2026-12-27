@@ -102,6 +102,7 @@ impl Browser {
             expanded: Some(index),
             ..Default::default()
         };
+        self.rail_group = Some(self.data.groups[index].name.clone());
         self.dirty = true;
         self.flash("Tab group saved");
         true
@@ -140,6 +141,170 @@ impl Browser {
                 1 => "Opened 1 new tab".into(),
                 n => format!("Opened {n} new tabs"),
             })
+        }
+    }
+    fn open_group_page(&mut self, page: profile::Link) {
+        let private = self.tabs[self.active].private;
+        if let Some(i) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.url == page.url && tab.private == private)
+        {
+            self.select(i);
+        } else {
+            self.open(page.url, private);
+            self.tabs[self.active].title = page.name;
+        }
+    }
+
+    pub(super) fn rail_groups(&mut self, ui: &mut Ui) {
+        let t = self.theme();
+        let can_save = self
+            .tabs
+            .iter()
+            .any(|tab| !tab.private && !tab.url.is_empty());
+        ui.horizontal(|ui| {
+            let width = ui.available_width() - if can_save { 36. } else { 0. };
+            ui.allocate_ui(vec2(width, 32.), |ui| {
+                ui.set_width(width);
+                if self.row(ui, "layers", "Tab groups", "") {
+                    self.panel(Panel::Groups);
+                }
+            });
+            if can_save {
+                let (r, _) = ui.allocate_exact_size(vec2(28., 28.), Sense::hover());
+                if self
+                    .art
+                    .button(ui, r, "plus", "Save a group from open tabs", 17., t.dim)
+                    .clicked()
+                {
+                    if self.panel != Panel::Groups {
+                        self.panel(Panel::Groups);
+                    }
+                    self.edit_group(None);
+                }
+            }
+        });
+        let private = self.tabs[self.active].private;
+        for (index, group) in self.data.groups.iter().enumerate() {
+            let expanded = self.rail_group.as_ref() == Some(&group.name);
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::hover());
+            let mut label = r;
+            label.max.x -= 30.;
+            let h = ui
+                .interact(label, ui.id().with(("rail-group", index)), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            h.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, expanded, &group.name));
+            if h.hovered() || h.has_focus() {
+                ui.painter().rect_filled(label, 7., t.hover);
+            }
+            self.art.icon(
+                ui.painter(),
+                if expanded {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                label.left_center() + vec2(13., 0.),
+                15.,
+                t.dim,
+            );
+            left(
+                ui.painter(),
+                label.left_center() + vec2(27., 0.),
+                &group.name,
+                bold(13.),
+                t.fg,
+                label.width() - 52.,
+            );
+            text(
+                ui.painter(),
+                label.right_center() - vec2(12., 0.),
+                &group.pages.len().to_string(),
+                FontId::proportional(11.),
+                t.dim,
+            );
+            if h.clicked() {
+                self.rail_group = (!expanded).then(|| group.name.clone());
+            }
+            if h.secondary_clicked() {
+                if self.panel != Panel::Groups {
+                    self.panel(Panel::Groups);
+                }
+                self.edit_group(Some(index));
+                return;
+            }
+            h.on_hover_text(format!("{} • Right-click to edit", group.name));
+            if self
+                .art
+                .button(
+                    ui,
+                    center(r.right_center() - vec2(14., 0.), 27., 27.),
+                    "arrow-up-right",
+                    if private {
+                        "Open group in private tabs"
+                    } else {
+                        "Open group"
+                    },
+                    16.,
+                    t.dim,
+                )
+                .clicked()
+            {
+                self.open_group(index);
+                return;
+            }
+            if !expanded {
+                continue;
+            }
+            for page in &group.pages {
+                let (r, h) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::click());
+                let h = h.on_hover_cursor(CursorIcon::PointingHand);
+                let live = self
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.url == page.url && tab.private == private);
+                let mut row = r;
+                row.min.x += 21.;
+                if h.hovered() || h.has_focus() || live == Some(self.active) {
+                    ui.painter().rect_filled(row, 7., t.hover);
+                }
+                let line = r.left_center().x + 13.;
+                ui.painter().vline(
+                    line,
+                    r.top() - 4. ..=r.bottom() + 4.,
+                    Stroke::new(1_f32, t.line),
+                );
+                self.art.mark(
+                    ui.painter(),
+                    &page.url,
+                    row.left_center() + vec2(14., 0.),
+                    15.,
+                    t.fg,
+                );
+                left(
+                    ui.painter(),
+                    row.left_center() + vec2(29., 0.),
+                    &page.name,
+                    FontId::proportional(12.5),
+                    t.fg,
+                    row.width() - 46.,
+                );
+                if live.is_some() {
+                    ui.painter()
+                        .circle_filled(row.right_center() - vec2(9., 0.), 3., t.accent);
+                }
+                if h.clicked() {
+                    self.open_group_page(page.clone());
+                    return;
+                }
+                if h.middle_clicked() {
+                    self.background(page.url.clone());
+                    return;
+                }
+                h.on_hover_text(&page.url);
+            }
         }
     }
     fn group_editor(&mut self, ui: &mut Ui) {
@@ -392,7 +557,7 @@ impl Browser {
                     r.width() - 45.,
                 );
                 if h.clicked() {
-                    self.open(link.url.clone(), self.tabs[self.active].private);
+                    self.open_group_page(link.clone());
                     return;
                 }
                 if h.middle_clicked() {

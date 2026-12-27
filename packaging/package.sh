@@ -19,13 +19,13 @@ MimeType=x-scheme-handler/http;x-scheme-handler/https;
 ENTRY
   cat > "$root/DEBIAN/control" <<'CONTROL'
 Package: browserust
-Version: 1.1.0
+Version: 1.2.0
 Architecture: amd64
 Maintainer: Browserust <veki34715-create@users.noreply.github.com>
 Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64, libxkbcommon-x11-0, libgl1, libx11-6, libc6 (>= 2.39)
 Description: Desktop browser with a native Rust interface
 CONTROL
-  dpkg-deb --root-owner-group --build "$root" dist/Browserust-1.1.0-Ubuntu24-amd64.deb
+  dpkg-deb --root-owner-group --build "$root" dist/Browserust-1.2.0-Ubuntu24-amd64.deb
   sudo dpkg -i dist/*.deb
   timeout 60 xvfb-run -a /usr/bin/browserust --smoke-test
 else
@@ -46,15 +46,15 @@ else
 <key>CFBundleIdentifier</key><string>io.browserust.Browserust</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Browserust</string>
-<key>CFBundleVersion</key><string>1.1.0</string>
-<key>CFBundleShortVersionString</key><string>1.1.0</string>
+<key>CFBundleVersion</key><string>1.2.0</string>
+<key>CFBundleShortVersionString</key><string>1.2.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
   codesign --force --sign - Browserust.app
-  pkgbuild --component Browserust.app --install-location /Applications "dist/Browserust-1.1.0-macOS-$(uname -m).pkg"
+  pkgbuild --component Browserust.app --install-location /Applications "dist/Browserust-1.2.0-macOS-$(uname -m).pkg"
   if [[ ${GITHUB_ACTIONS:-} == true ]]; then
-    sudo installer -pkg "dist/Browserust-1.1.0-macOS-$(uname -m).pkg" -target /
+    sudo installer -pkg "dist/Browserust-1.2.0-macOS-$(uname -m).pkg" -target /
     codesign --verify --strict /Applications/Browserust.app
     /Applications/Browserust.app/Contents/MacOS/browserust --smoke-test
   else

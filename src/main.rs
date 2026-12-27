@@ -1,15 +1,18 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod actions;
 mod art;
+mod blocker;
 mod groups;
 mod home;
 #[cfg(test)]
 mod interaction;
 #[cfg(target_os = "macos")]
 mod mac;
+mod memory;
 mod panels;
 mod platform;
 mod profile;
+mod protection;
 mod scenes;
 #[cfg(feature = "screenshots")]
 mod screenshots;
@@ -17,7 +20,9 @@ mod search;
 mod smoke;
 mod split;
 mod tabs;
+mod themes;
 mod ui;
+mod vault;
 use actions::is_command;
 use art::*;
 
@@ -49,6 +54,7 @@ struct Tab {
     pinned: bool,
     muted: bool,
     inactive: Option<Instant>,
+    pause: memory::Pause,
 }
 impl Tab {
     fn refresh_navigation(&mut self) {
@@ -58,6 +64,7 @@ impl Tab {
         }
     }
     fn sleep(&mut self) {
+        self.pause = Default::default();
         self.view = None;
         self.bounds = None;
         self.visible = false;
@@ -100,11 +107,19 @@ enum Panel {
     Info,
     Edit,
     Privacy,
+    Protection,
+    Themes,
+    Vault,
     Clear,
     TabTools,
     Engines,
 }
 struct Browser {
+    blocker: blocker::Blocker,
+    rules_input: String,
+    designer: themes::Designer,
+    vault: vault::Vault,
+    rail_group: Option<String>,
     tabs: Vec<Tab>,
     groups: groups::GroupsUi,
     active: usize,
@@ -196,6 +211,11 @@ impl Browser {
         );
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let mut b = Self {
+            blocker: blocker::Blocker::new(&data.protection, &root, ctx, smoke),
+            rules_input: String::new(),
+            designer: Default::default(),
+            vault: Default::default(),
+            rail_group: None,
             tabs: vec![],
             groups: Default::default(),
             next: 0,
@@ -555,6 +575,9 @@ impl Browser {
             return;
         }
         if t.view.is_none() {
+            if !self.blocker.ready() {
+                return;
+            }
             self.next += 1;
             t.generation = self.next;
             let id = t.generation;
@@ -584,7 +607,6 @@ impl Browser {
                 )
                 .with_back_forward_navigation_gestures(true)
                 .with_bounds(rect)
-                .with_url(&t.url)
                 .with_navigation_handler(|s| allowed(&s) || s == "about:blank")
                 .with_new_window_req_handler(move |s, _| {
                     popup(Event::Popup(s));
@@ -612,6 +634,18 @@ impl Browser {
             } else {
                 builder
             };
+            #[cfg(target_os = "macos")]
+            let builder = builder.with_background_throttling(if self.data.keep_running {
+                wry::BackgroundThrottlingPolicy::Throttle
+            } else {
+                wry::BackgroundThrottlingPolicy::Suspend
+            });
+            #[cfg(windows)]
+            let builder = {
+                use wry::WebViewBuilderExtWindows;
+                // Keep system phishing protection available and request no background reporting.
+                builder.with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI --disable-breakpad --disable-sync --no-first-run --disable-domain-reliability --disable-component-extensions-with-background-pages")
+            };
             #[cfg(windows)]
             let builder = if self.ext {
                 use wry::WebViewBuilderExtWindows;
@@ -628,6 +662,16 @@ impl Browser {
             match builder.build_as_child(frame) {
                 Ok(v) => {
                     platform::attach(&v, controller);
+                    if let Err(message) = self
+                        .blocker
+                        .attach(&v)
+                        .and_then(|_| v.load_url(&t.url).map_err(|e| e.to_string()))
+                    {
+                        t.failed = true;
+                        self.notice = format!("Could not start protected browsing. {message}");
+                        ctx.request_repaint();
+                        return;
+                    }
                     if t.muted {
                         platform::mute(&v, true);
                     }
@@ -654,6 +698,7 @@ impl Browser {
             t.bounds = Some(key)
         }
         if !t.visible {
+            t.pause.resume(v);
             platform::low_memory(v, false);
             let _ = v.set_visible(true);
             t.visible = true;
@@ -772,26 +817,18 @@ impl eframe::App for Browser {
             }
         }
         self.events(ctx);
+        if let Err(error) = self
+            .blocker
+            .update(ctx, self.tabs.iter().filter_map(|t| t.view.as_ref()))
+        {
+            self.notice = error;
+        }
         #[cfg(feature = "screenshots")]
         if screenshots::resources() {
             self.resource_step(ctx)
         }
-        if self.data.idle_minutes > 0 {
-            let limit = Duration::from_secs(self.data.idle_minutes as u64 * 60);
-            for t in &mut self.tabs {
-                if let Some(last) = t.inactive
-                    && t.view.is_some()
-                    && !t.pinned
-                {
-                    if last.elapsed() >= limit {
-                        t.sleep()
-                    } else {
-                        ctx.request_repaint_after(limit.saturating_sub(last.elapsed()))
-                    }
-                }
-            }
-        }
         let rect = self.draw(ctx);
+        self.vault_tick(ctx);
         if self.dirty || (!self.suggest && self.home_input.is_empty()) {
             self.matches = None;
         }
@@ -803,6 +840,7 @@ impl eframe::App for Browser {
             }
         }
         self.display(frame, ctx, rect);
+        self.manage_memory(ctx);
         self.persist_changes(ctx);
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {

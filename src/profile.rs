@@ -90,6 +90,10 @@ pub fn defaults() -> Vec<Link> {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub themes: crate::themes::Library,
+    pub protection: crate::blocker::Protection,
+    pub keep_running: bool,
+    pub limit_background: bool,
     pub groups: Vec<TabGroup>,
     pub bookmarks: Vec<String>,
     pub history: Vec<String>,

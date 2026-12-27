@@ -66,6 +66,13 @@ pub fn attach(view: &WebView, send: impl Fn(Event) + 'static) {
         }));
         let mut token = 0;
         unsafe {
+            use windows::core::Interface;
+            // Keep engine password storage independent from regular form autofill.
+            let _ = view
+                .webview()
+                .Settings()
+                .and_then(|s| s.cast::<ICoreWebView2Settings4>())
+                .and_then(|s| s.SetIsPasswordAutosaveEnabled(false));
             let _ = view
                 .controller()
                 .add_AcceleratorKeyPressed(&key, &mut token);

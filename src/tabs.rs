@@ -431,7 +431,7 @@ impl Browser {
             p.image(self.logo.id(), center(pos, 22., 22.), UV, WHITE);
         } else {
             self.art.mark(p, &tab.url, pos, 16., t.fg);
-            if tab.view.is_none() {
+            if tab.view.is_none() || tab.pause.paused() {
                 p.circle_filled(pos + vec2(6., 6.), 5., t.bar);
                 self.art.icon(p, "moon", pos + vec2(6., 6.), 9., t.dim);
             }
