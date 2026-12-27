@@ -89,6 +89,13 @@ impl Browser {
         self.home_highlight = None;
         self.engine_picker = false;
         self.panel = p;
+        if p == Panel::Vault {
+            self.find = None;
+            self.focus_find = false;
+        }
+        if p != Panel::Protection {
+            self.rules_input.clear();
+        }
         self.focus_page = p == Panel::Web && !self.tabs[self.active].url.is_empty();
         self.groups = Default::default();
         self.home_focus = false;

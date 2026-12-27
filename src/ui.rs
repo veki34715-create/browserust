@@ -215,6 +215,33 @@ impl Browser {
                 };
                 let mut body = ui.new_child(UiBuilder::new().max_rect(r).id_salt("body"));
                 body.set_clip_rect(r);
+                // While typing secrets, keep native pages and even the start-page
+                // search field out of the focus chain. Never inject data into a site.
+                if self.panel == Panel::Vault {
+                    self.wallpaper(&body, r);
+                    body.painter()
+                        .rect_filled(r, 0., Color32::from_black_alpha(92));
+                    let mid = r.center();
+                    let p = body.painter();
+                    p.circle_filled(mid - vec2(0., 38.), 31., Color32::from_black_alpha(105));
+                    self.art
+                        .icon(p, "lock-keyhole", mid - vec2(0., 38.), 28., WHITE);
+                    text(p, mid + vec2(0., 19.), "On this device", bold(22.), WHITE);
+                    text(
+                        p,
+                        mid + vec2(0., 52.),
+                        "Close the vault to return to browsing.",
+                        FontId::proportional(13.),
+                        WHITE,
+                    );
+                    if let Some(d) = drawer {
+                        self.drawer(ui, d);
+                    }
+                    if border {
+                        resize(ui, screen)
+                    }
+                    return;
+                }
                 if let Some(selected) = self.split_layout(&mut body, r) {
                     r = selected
                 }

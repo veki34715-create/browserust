@@ -104,6 +104,26 @@ fn deadline(minutes: u32, overflow: bool) -> Option<Duration> {
     }
 }
 
+// Track the small set of warm pages in one pass without allocating or
+// sorting the tab list while scrolling or resizing a window.
+#[derive(Default)]
+struct Recent([Option<(Instant, u64)>; WARM_TABS]);
+
+impl Recent {
+    fn include(&mut self, time: Instant, id: u64) {
+        let mut candidate = Some((time, id));
+        for slot in &mut self.0 {
+            if candidate > *slot {
+                std::mem::swap(&mut candidate, slot);
+            }
+        }
+    }
+
+    fn has(&self, id: u64) -> bool {
+        self.0.iter().flatten().any(|&(_, item)| item == id)
+    }
+}
+
 impl Browser {
     pub fn manage_memory(&mut self, ctx: &Context) {
         let eligible = |i: usize, t: &Tab| {
@@ -115,17 +135,13 @@ impl Browser {
                 && !t.busy
                 && !t.visible
         };
-        let mut recent = Vec::new();
+        let mut recent = Recent::default();
         if self.data.limit_background && !self.data.economy {
-            recent.extend(
-                self.tabs
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, t)| eligible(*i, t))
-                    .map(|(_, t)| (t.inactive, t.id)),
-            );
-            recent.sort_unstable_by(|a, b| b.cmp(a));
-            recent.truncate(WARM_TABS);
+            for (i, tab) in self.tabs.iter().enumerate() {
+                if eligible(i, tab) {
+                    recent.include(tab.inactive.unwrap(), tab.id);
+                }
+            }
         }
         let mut next = None::<Duration>;
         let mut wait = |delay| next = Some(next.map_or(delay, |prev| prev.min(delay)));
@@ -139,8 +155,7 @@ impl Browser {
                 continue;
             }
             let elapsed = tab.inactive.unwrap().elapsed();
-            let overflow =
-                self.data.limit_background && !recent.iter().any(|(_, id)| *id == tab.id);
+            let overflow = self.data.limit_background && !recent.has(tab.id);
             if let Some(after) = deadline(self.data.idle_minutes, overflow) {
                 if elapsed >= after {
                     if released {
@@ -177,6 +192,17 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recent_keeps_three_newest_by_time_independent_of_tab_order() {
+        let mut recent = Recent::default();
+        let now = Instant::now();
+        for n in [7, 2, 1, 6, 9, 10, 5, 4, 8, 3] {
+            recent.include(now - Duration::from_secs(n), n);
+        }
+        for n in 1..=10 {
+            assert_eq!(recent.has(n), n <= 3);
+        }
+    }
     #[test]
     fn only_explicit_user_choices_discard_pages() {
         assert_eq!(deadline(0, false), None);

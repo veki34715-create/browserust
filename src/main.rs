@@ -169,6 +169,7 @@ struct Browser {
     editing: bool,
     dirty: bool,
     save_after: Option<Instant>,
+    writing: Option<std::thread::JoinHandle<std::io::Result<()>>>,
     focus_page: bool,
     window_title: String,
     #[cfg(target_os = "linux")]
@@ -264,6 +265,7 @@ impl Browser {
             editing: false,
             dirty: false,
             save_after: None,
+            writing: None,
             focus_page: false,
             window_title: String::new(),
             #[cfg(target_os = "linux")]
@@ -511,7 +513,7 @@ impl Browser {
                 }
                 Event::Popup(s) => {
                     let private = t.private;
-                    if i == self.active && allowed(&s) {
+                    if i == self.active && self.panel != Panel::Vault && allowed(&s) {
                         self.open(s, private)
                     }
                 }
@@ -717,23 +719,52 @@ impl Browser {
         }
     }
     fn persist_changes(&mut self, ctx: &Context) {
-        if self.dirty && self.path.is_some() {
+        if let Some(writer) = &self.writing {
+            if !writer.is_finished() {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
+            self.finish_write();
+        }
+        if self.dirty
+            && let Some(path) = self.path.clone()
+        {
             // Batch profile writes during navigation, title changes and slider drags.
             let now = Instant::now();
             let due = *self
                 .save_after
                 .get_or_insert(now + Duration::from_millis(300));
             if now >= due {
-                self.save_profile()
+                self.snapshot_profile();
+                let snapshot = self.data.clone();
+                match std::thread::Builder::new()
+                    .name("profile-save".into())
+                    .spawn(move || snapshot.save(&path))
+                {
+                    Ok(writer) => {
+                        self.writing = Some(writer);
+                        ctx.request_repaint_after(Duration::from_millis(100));
+                    }
+                    Err(_) => {
+                        self.dirty = true;
+                        self.save_profile();
+                    }
+                }
             } else {
                 ctx.request_repaint_after(due - now)
             }
         }
     }
-    fn save_profile(&mut self) {
-        if !self.dirty {
-            return;
+    fn finish_write(&mut self) {
+        if let Some(task) = self.writing.take()
+            && let Err(e) = task
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("Profile writer stopped")))
+        {
+            self.notice = format!("Profile save failed: {e}");
         }
+    }
+    fn snapshot_profile(&mut self) {
         self.dirty = false;
         self.save_after = None;
         self.data.pins = self
@@ -755,6 +786,14 @@ impl Browser {
         } else {
             vec![]
         };
+    }
+    // A shutdown or explicit flush must never be overwritten by an older snapshot.
+    fn save_profile(&mut self) {
+        self.finish_write();
+        if !self.dirty {
+            return;
+        }
+        self.snapshot_profile();
         if let Some(p) = &self.path
             && let Err(e) = self.data.save(p)
         {
@@ -800,6 +839,7 @@ impl eframe::App for Browser {
                 ctx.request_repaint_after(Duration::from_millis(ms));
             }
         }
+        self.wall_tick(ctx);
         #[cfg(feature = "screenshots")]
         if screenshots::enabled() {
             self.screenshot_step(ctx);
@@ -832,9 +872,9 @@ impl eframe::App for Browser {
         if self.dirty || (!self.suggest && self.home_input.is_empty()) {
             self.matches = None;
         }
-        if self.data.economy && !self.tabs[self.active].url.is_empty() {
-            self.art.wall = None;
-            self.art.scene_key = None;
+        if self.data.economy && self.panel != Panel::Vault && !self.tabs[self.active].url.is_empty()
+        {
+            self.art.clear_wall();
             if self.panel != Panel::Customize {
                 self.art.thumbs.clear();
             }

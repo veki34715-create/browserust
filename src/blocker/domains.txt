@@ -28,14 +28,6 @@ adpushup.com
 adroll.com
 adrta.com
 ads-api.twitter.com
-ads-dev.pinterest.com
-ads.facebook.com
-ads.linkedin.com
-ads.pinterest.com
-ads.reddit.com
-ads.snapchat.com
-ads.tiktok.com
-ads.twitter.com
 ads.yahoo.com
 ads.youtube.com
 adsafeprotected.com
@@ -51,11 +43,12 @@ adthrive.com
 adtilt.com
 adzerk.net
 amazon-adsystem.com
-analytics.google.com
-analytics.twitter.com
-analytics.yahoo.com
+analytics.tiktok.com
 aniview.com
+api-js.mixpanel.com
 api.segment.io
+api2.amplitude.com
+app-measurement.com
 applovin.com
 appsflyer.com
 bat.bing.com
@@ -70,11 +63,13 @@ chartbeat.net
 clarity.ms
 clickcease.com
 clicktale.net
+collector.github.com
 contextweb.com
 creativecdn.com
 criteo.com
 criteo.net
 crwdcntrl.net
+ct.pinterest.com
 dc.services.visualstudio.com
 demdex.net
 districtm.io
@@ -84,6 +79,7 @@ doubleclick.net
 doubleverify.com
 e-planning.net
 emxdgt.com
+events.reddit.com
 everesttech.net
 exoclick.com
 eyeota.net
@@ -108,6 +104,7 @@ insight.sitefinity.com
 intentmedia.net
 lijit.com
 lockerdome.com
+log.pinterest.com
 mathtag.com
 media.net
 mediavine.com
@@ -131,6 +128,7 @@ plista.com
 popads.net
 postrelease.com
 pubmatic.com
+px.ads.linkedin.com
 quantserve.com
 revcontent.com
 rlcdn.com
@@ -143,6 +141,7 @@ sitescout.com
 skimresources.com
 smartadserver.com
 smartclip.net
+smetrics.adobe.com
 snap.licdn.com
 sonobi.com
 spotxchange.com
@@ -152,6 +151,7 @@ taboola.com
 tapad.com
 teads.tv
 tealiumiq.com
+tr.snapchat.com
 tremorhub.com
 tribalfusion.com
 triplelift.com

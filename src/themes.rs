@@ -3,7 +3,7 @@
 use super::art::Theme;
 use super::*;
 use egui::ecolor::Hsva;
-use panels::{hint, primary, section};
+use panels::{hint, section};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -21,7 +21,7 @@ const SLOTS: [&str; 11] = [
     "Search box",
 ];
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Library {
     pub active: Option<Palette>,
     saved: Vec<Named>,
@@ -440,7 +440,10 @@ impl Browser {
         let mut current = self.data.palette();
         let t = self.theme();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Presets").font(bold(15.)));
+            ui.add_sized(
+                [62., 32.],
+                Label::new(RichText::new("Presets").font(bold(15.))),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Reset colors").clicked() {
                     self.data.themes.active = None;
@@ -500,11 +503,18 @@ impl Browser {
                 .saved
                 .iter()
                 .position(|entry| Some(&entry.name) == name.as_ref());
+            let button = RichText::new(if old.is_some() { "Update" } else { "Save" })
+                .font(bold(14.))
+                .color(ink_on(t.accent));
             let save = ui
-                .add_enabled_ui(name.is_some(), |ui| {
-                    primary(ui, if old.is_some() { "Update" } else { "Save" }, t.accent)
-                })
-                .inner;
+                .add_enabled(
+                    name.is_some(),
+                    Button::new(button)
+                        .fill(t.accent)
+                        .corner_radius(8)
+                        .min_size(vec2(ui.available_width(), 32.)),
+                )
+                .clicked();
             if let Some(name) = name
                 && (save
                     || (old.is_none()

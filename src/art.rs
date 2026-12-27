@@ -113,8 +113,9 @@ pub struct Art {
     pub wall: Option<TextureHandle>,
     pub thumbs: Vec<TextureHandle>,
     pub scene_key: Option<usize>,
+    pub decoder: scenes::Decoder,
 }
-pub(super) fn texture(c: &Context, bytes: &[u8]) -> Result<TextureHandle, String> {
+pub(super) fn decode_image(bytes: &[u8]) -> Result<ColorImage, String> {
     let mut r = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
@@ -127,11 +128,14 @@ pub(super) fn texture(c: &Context, bytes: &[u8]) -> Result<TextureHandle, String
     if img.width() > 2560 || img.height() > 1600 {
         img = img.thumbnail(2560, 1600)
     }
-    let color = ColorImage::from_rgba_unmultiplied(
+    let img = img.into_rgba8();
+    Ok(ColorImage::from_rgba_unmultiplied(
         [img.width() as _, img.height() as _],
-        img.to_rgba8().as_raw(),
-    );
-    Ok(c.load_texture("art", color, TextureOptions::LINEAR))
+        img.as_raw(),
+    ))
+}
+pub(super) fn texture(c: &Context, bytes: &[u8]) -> Result<TextureHandle, String> {
+    Ok(c.load_texture("art", decode_image(bytes)?, TextureOptions::LINEAR))
 }
 impl Art {
     pub fn new(c: &Context) -> Self {
@@ -151,6 +155,7 @@ impl Art {
             wall: None,
             thumbs: vec![],
             scene_key: None,
+            decoder: Default::default(),
         }
     }
     pub fn icon(&self, p: &Painter, name: &str, at: Pos2, size: f32, color: Color32) {

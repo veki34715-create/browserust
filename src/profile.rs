@@ -87,7 +87,7 @@ pub fn defaults() -> Vec<Link> {
     })
     .collect()
 }
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
     pub themes: crate::themes::Library,
@@ -268,7 +268,12 @@ impl Profile {
     }
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let mut f = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-        serde_json::to_writer(&mut f, self)?;
+        {
+            use io::Write;
+            let mut writer = io::BufWriter::new(f.as_file_mut());
+            serde_json::to_writer(&mut writer, self)?;
+            writer.flush()?;
+        }
         f.persist(path)?;
         Ok(())
     }

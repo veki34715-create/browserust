@@ -2,36 +2,46 @@
 
 Browserust is a desktop browser for Windows, Linux and macOS. Its interface and application logic are written in Rust. It uses the system web engine through Wry, so a new tab can show a full start page without starting a web content process.
 
-[Download 1.1.0](https://github.com/veki34715-create/browserust/releases/tag/v1.1.0) · [Installer checks](https://github.com/veki34715-create/browserust/actions/workflows/build.yml) · [MIT license](LICENSE)
+[Download 1.2.0](https://github.com/veki34715-create/browserust/releases/tag/v1.2.0) · [Installer checks](https://github.com/veki34715-create/browserust/actions/workflows/build.yml) · [MIT license](LICENSE)
 
-![Browserust 1.1 with the Ember Coast start page](assets/preview.png)
+![Browserust 1.2 with the Ember Coast start page](assets/preview.png)
 
 ## Install
 
 | System | Installer | Runtime |
 | --- | --- | --- |
-| Windows x64 | [Setup EXE](https://github.com/veki34715-create/browserust/releases/download/v1.1.0/Browserust-1.1.0-Windows-x64.exe) | WebView2 and OpenGL drivers |
-| Ubuntu 24.04 x64 | [Debian package](https://github.com/veki34715-create/browserust/releases/download/v1.1.0/Browserust-1.1.0-Ubuntu24-amd64.deb) | WebKitGTK 4.1 and X11 or XWayland |
-| macOS Apple Silicon | [ARM64 PKG](https://github.com/veki34715-create/browserust/releases/download/v1.1.0/Browserust-1.1.0-macOS-arm64.pkg) | WKWebView |
-| macOS Intel | [x86_64 PKG](https://github.com/veki34715-create/browserust/releases/download/v1.1.0/Browserust-1.1.0-macOS-x86_64.pkg) | WKWebView |
+| Windows x64 | [Setup EXE](https://github.com/veki34715-create/browserust/releases/download/v1.2.0/Browserust-1.2.0-Windows-x64.exe) | WebView2 and OpenGL drivers |
+| Ubuntu 24.04 x64 | [Debian package](https://github.com/veki34715-create/browserust/releases/download/v1.2.0/Browserust-1.2.0-Ubuntu24-amd64.deb) | WebKitGTK 4.1 and X11 or XWayland |
+| macOS Apple Silicon | [ARM64 PKG](https://github.com/veki34715-create/browserust/releases/download/v1.2.0/Browserust-1.2.0-macOS-arm64.pkg) | WKWebView |
+| macOS Intel | [x86_64 PKG](https://github.com/veki34715-create/browserust/releases/download/v1.2.0/Browserust-1.2.0-macOS-x86_64.pkg) | WKWebView |
 
-Close Browserust before installing an update. These installers have no verified publisher signature or Apple notarization. Windows and macOS may warn or block installation. The Mac app has an ad hoc signature. Use the [SHA-256 checksums](https://github.com/veki34715-create/browserust/releases/download/v1.1.0/SHA256SUMS.txt) to check your download.
+Close Browserust before installing an update. These installers have no verified publisher signature or Apple notarization. Windows and macOS may warn or block installation. The Mac app has an ad hoc signature. Use the [SHA-256 checksums](https://github.com/veki34715-create/browserust/releases/download/v1.2.0/SHA256SUMS.txt) to check your download.
 
-On Ubuntu, run `sudo apt install ./Browserust-1.1.0-Ubuntu24-amd64.deb` in the download folder.
+On Ubuntu, run `sudo apt install ./Browserust-1.2.0-Ubuntu24-amd64.deb` in the download folder.
+
+## Privacy tools
+
+- **Ad blocker** — Use the toolbar shield to switch filtering on or off, add blocked domains, or allow ads on a particular site. Filters run in WebView2 or WebKit and are on by default. The [bundled list](src/blocker/domains.txt) and your own rules work offline. A blocked domain includes its subdomains. A site exception applies to the exact top-level site host. Reload an open page after changing rules. Domain filtering can miss same-site ads, leave blank spaces or break a site.
+- **Password vault** — Open **Menu → Password vault**. Create a passphrase of at least 12 characters. Add a login or generate a 24-character password. The vault hides the page while open, reveals a password for up to 15 seconds on request, and locks when you leave it, switch tabs or spend two minutes idle. Save edits before leaving. Password entry is manual. Browserust does not capture site logins, copy vault passwords to the clipboard or inject them into pages.
+- **Storage** — The vault stores both login metadata and passwords in a separate encrypted file called `vault.br` beside `profile.json`. It uses [Argon2id](https://www.rfc-editor.org/rfc/rfc9106.html#section-4) with 64 MiB of memory, three passes and four lanes, plus [XChaCha20-Poly1305](https://docs.rs/chacha20poly1305/0.10.1/chacha20poly1305/) with a fresh nonce on each save. Browserust has no sync or recovery service. **Losing the passphrase or the file means losing access.** Check your own OS backup and folder sync settings. A temporary profile is discarded on exit.
+- **Network** — No Browserust account, telemetry, remote rule downloads or cloud database. Search suggestions stay local. Searches go to your selected provider. The optional speed test opens Cloudflare when clicked. Sites, extensions, operating systems and system engines can make their own network requests.
+
+The project has not undergone an independent security audit. An unlocked vault cannot protect secrets from software with access to the running process or screen.
 
 ## Make it yours
 
+- **Themes** — Under **Customize → Theme designer**, choose one of six presets, adjust 11 colors with live previews or hex values, and save named themes locally. Import or export a JSON file containing just the name and colors. Use **Reset colors** to return to the default palette.
 - **Start page** — Click **Customize** for three built-in landscapes, a plain background or your own photo. Switch scenes daily, adjust brightness, set an accent color, choose light or dark controls, or reduce motion. Click the clock to switch between 12-hour and 24-hour time.
 - **Shortcuts** — Add up to eight sites. Drag to reorder, right-click to edit, or middle-click to open a sleeping background tab. The eye button hides the clock and shortcuts.
 - **Search** — Type straight into a new tab. Pick DuckDuckGo, Google, Brave, Bing or Ecosia from the search box. Press **Ctrl+K** to find open tabs, saved groups, bookmarks, history and commands. Start a query with `>` for commands only.
 - **Tabs** — Choose the horizontal strip or a resizable vertical sidebar in **Customize**. Collapse the sidebar to icons from the title bar. Drag tabs to sort them. Right-click for pinning, duplication, unloading and bulk closing. Windows and Linux also support tab muting.
 - **Split view** — With a page open, right-click another tab and choose **Split with current tab**. Drag the divider to adjust the ratio, double-click to center it or swap sides with the arrow button. Closing the split keeps both tabs. Both pages must be in the same browsing mode.
-- **Tab groups** — Open **Menu → Tab groups → Save open tabs**. Choose regular pages and name the group. Reopening it reuses open pages and defers loading new background pages. Private tabs are excluded from saves.
+- **Tab groups** — Open **Menu → Tab groups → Save open tabs**. Choose regular pages and name the group. Reopening it reuses open pages and defers loading new background pages. In the expanded sidebar, click a group name to browse it, a page to open or focus it, or the arrow to open the entire group. Right-click a group to edit it. Private tabs are excluded from saves.
 - **Library** — Star a regular page, edit its name or folder, import or export HTML bookmarks, or save a link to the reading list. HTML exchange preserves titles and URLs. Browserust folders stay local.
 
-| Customize | Compact vertical tabs |
+| Theme designer | Vertical tabs and groups |
 | --- | --- |
-| ![Wallpaper and theme controls](assets/customize.png) | ![Collapsed vertical tab sidebar](assets/vertical.png) |
+| ![Live color controls](assets/customize.png) | ![Groups in the vertical sidebar](assets/vertical.png) |
 
 ## Keyboard shortcuts
 
@@ -56,9 +66,11 @@ Use the arrow keys and Enter to choose a search result. Escape dismisses the act
 
 ## Memory and startup
 
-Browserust defers creating a web view until a page is selected. A sleeping tab keeps its address. Reloading it loses the previous page's navigation stack, unsaved forms and playback. Save your work before unloading.
+Background tabs opened from groups, shortcuts and session restore wait until selected to create a web view. On Windows, hidden views receive a lower memory target. After 30 seconds, Browserust asks WebView2 to pause idle, silent, unpinned pages in place. Selecting the tab requests immediate resume. On supported macOS versions, WKWebView schedules inactive content. Linux uses WebKitGTK's handling of hidden views. These policies depend on the engine.
 
-**Settings → Memory saver** can unload background pages immediately on a switch or unload inactive, unpinned pages after 5, 15 or 60 minutes. Both pages in split view remain active. Pinned pages reopen on startup. Optional session restore reopens up to 100 other regular addresses. Up to 50 pins are restored.
+Under **Settings → Memory saver**, enable **Keep 3 recent tabs ready** to unload older background pages after a 30-second grace period. You can also set an idle timeout of 5, 15 or 60 minutes. These automatic policies spare pinned pages and both sides of a split. Windows and Linux skip pages reporting audio for these timed actions. The manual unload and unload-on-switch options are more aggressive and include pinned pages.
+
+**Unloading discards playback, unsaved forms and the page's navigation stack.** Its address stays available to reload. Automatic unloading is opt-in. Pinned pages reopen on startup. Optional session restore reopens up to 100 other regular addresses. Up to 50 pins are restored.
 
 See [the resource check](docs/performance.md) for measurements and a repeatable Windows test.
 
@@ -68,9 +80,7 @@ Browserust keeps preferences, saved tab groups, bookmarks, reading links, up to 
 
 Private tabs request the platform's private browsing mode and skip Browserust history, bookmarks, groups, session restore and the download list. Files you download still remain on disk. Private browsing does not hide traffic from websites or network operators. Clear history and engine site data separately under **Privacy**.
 
-The start page uses bundled assets. Browserust has no account, cloud database or telemetry backend. Search suggestions are local. Web searches go to your chosen provider. The speed test opens Cloudflare's public speed test when selected. Websites and system engines have their own network behavior.
-
-The platform engines contain non-Rust components. Website compatibility, permissions, pop-ups, downloads and media support vary by engine. Windows has experimental unpacked WebView2 extension support with separate site storage. Only load trusted code. There is no cross-device sync, built-in password manager, comprehensive tracking protection or automatic app updater. This project has not undergone an independent security audit. Keep your system engine updated.
+The platform engines contain non-Rust components. Website compatibility, permissions, pop-ups, downloads, background activity and media support vary by engine. Windows has experimental unpacked WebView2 extension support with separate site storage. Only load trusted code. Keep the system engine updated and check the release page for app updates.
 
 ## Build and test
 
@@ -82,7 +92,7 @@ cargo run --locked --release -- --smoke-test
 cargo run --locked --release
 ```
 
-The offline smoke test uses a loopback HTTP server and a disposable profile. It exercises page loading, back and forward navigation, regular and private cookie isolation, profile persistence, tab unloading, reopening, and split view. On macOS it invokes the native Back menu item.
+The offline smoke test uses a loopback HTTP server and a disposable profile. It exercises page loading, back and forward navigation, regular and private cookie isolation, profile persistence, tab unloading, reopening, split view, tab wake-up and native filtering. It makes a second loopback host serve a script, then verifies blocking, disabling, re-enabling and a site exception. On macOS it invokes the native Back menu item.
 
 For offline interface previews run `cargo run --locked --release --features screenshots -- --screenshots`. The app renders sample profiles to `target/previews`. The preview code is excluded from distributed builds.
 

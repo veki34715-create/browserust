@@ -1,5 +1,160 @@
 use super::*;
 use chrono::Datelike;
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
+
+const MAX_FILE: u64 = 24 * 1024 * 1024;
+enum Source {
+    Scene(usize),
+    Photo(PathBuf),
+    Import { path: PathBuf, root: PathBuf },
+}
+
+struct Ready {
+    image: ColorImage,
+    // Stage bytes beside the profile. Only the currently selected import
+    // may replace the user's last photo, after a successful decode.
+    staged: Option<tempfile::NamedTempFile>,
+}
+type Decoded = Result<Ready, &'static str>;
+
+impl Source {
+    fn decode(self) -> Decoded {
+        let (path, root) = match self {
+            Self::Scene(i) => {
+                return Ok(Ready {
+                    image: decode_image(SCENES[i].full).map_err(|_| "Could not load scene")?,
+                    staged: None,
+                });
+            }
+            Self::Photo(path) => (path, None),
+            Self::Import { path, root } => (path, Some(root)),
+        };
+        let read_error = "Could not read the selected photo";
+        let size_error = "Choose an image under 24 MB";
+        let save_error = "Could not save your wallpaper";
+        let meta = std::fs::metadata(&path).map_err(|_| read_error)?;
+        if !meta.is_file() || meta.len() > MAX_FILE {
+            return Err(size_error);
+        }
+        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        std::fs::File::open(path)
+            .and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes))
+            .map_err(|_| read_error)?;
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(size_error);
+        }
+        let image =
+            decode_image(&bytes).map_err(|_| "Choose a smaller, valid PNG, JPEG or WebP image")?;
+        let staged = if let Some(root) = root {
+            let mut f = tempfile::NamedTempFile::new_in(root).map_err(|_| save_error)?;
+            f.write_all(&bytes).map_err(|_| save_error)?;
+            Some(f)
+        } else {
+            None
+        };
+        Ok(Ready { image, staged })
+    }
+}
+
+// One worker at most, with one replaceable waiting request. It exits when
+// idle. No UI operation waits for a decode, read or write to finish.
+#[derive(Default)]
+struct Queue {
+    generation: u64,
+    running: bool,
+    next: Option<Source>,
+    result: Option<Decoded>,
+}
+
+#[derive(Default)]
+pub struct Decoder {
+    queue: Arc<Mutex<Queue>>,
+    waiting: bool,
+    importing: bool,
+}
+impl Decoder {
+    fn cancel(&mut self) {
+        if self.waiting {
+            let mut q = self.queue.lock().unwrap();
+            q.generation = q.generation.wrapping_add(1);
+            q.next = None;
+            q.result = None;
+            self.waiting = false;
+            self.importing = false;
+        }
+    }
+    fn start(&mut self, c: &Context, source: Source) {
+        self.waiting = true;
+        self.importing = matches!(source, Source::Import { .. });
+        {
+            let mut q = self.queue.lock().unwrap();
+            q.generation = q.generation.wrapping_add(1);
+            q.next = Some(source);
+            q.result = None;
+            if q.running {
+                return;
+            }
+            q.running = true;
+        }
+        let queue = self.queue.clone();
+        let ctx = c.clone();
+        let spawn = std::thread::Builder::new()
+            .name("wallpaper".into())
+            .spawn(move || {
+                loop {
+                    let (source, generation) = {
+                        let mut q = queue.lock().unwrap();
+                        let Some(source) = q.next.take() else {
+                            q.running = false;
+                            return;
+                        };
+                        (source, q.generation)
+                    };
+                    let decoded = std::panic::catch_unwind(|| source.decode())
+                        .unwrap_or(Err("Wallpaper unavailable"));
+                    let mut q = queue.lock().unwrap();
+                    if generation == q.generation {
+                        q.result = Some(decoded);
+                        drop(q);
+                        ctx.request_repaint();
+                    }
+                }
+            });
+        if spawn.is_err() {
+            let mut q = self.queue.lock().unwrap();
+            q.running = false;
+            q.next = None;
+            q.result = Some(Err("Could not start wallpaper decoder"));
+            drop(q);
+            c.request_repaint();
+        }
+    }
+    fn take(&mut self) -> Option<Decoded> {
+        if !self.waiting {
+            return None;
+        }
+        let value = self.queue.lock().unwrap().result.take()?;
+        self.waiting = false;
+        self.importing = false;
+        Some(value)
+    }
+}
+
+impl Art {
+    pub fn clear_wall(&mut self) {
+        self.wall = None;
+        self.scene_key = None;
+        // A user-selected import still needs to finish, even if they have
+        // switched to a web page or started from a plain background.
+        if !self.decoder.importing {
+            self.decoder.cancel();
+        }
+    }
+    pub fn wall_loading(&self) -> bool {
+        self.decoder.waiting
+    }
+}
 
 // Only the selected scene is decoded at full size. The gallery has separate 320px previews.
 pub struct Scene {
@@ -55,17 +210,53 @@ impl Browser {
         }
     }
     pub fn pick_scene(&mut self, idx: usize) {
+        self.art.decoder.cancel();
+        self.art.clear_wall();
         self.data.rotate_scenes = false;
         self.data.custom_wall = false;
         self.data.plain = false;
         self.data.scene = idx % SCENES.len();
         self.dirty = true;
     }
+    pub fn wall_tick(&mut self, ctx: &Context) {
+        let import = self.art.decoder.importing;
+        let Some(decoded) = self.art.decoder.take() else {
+            return;
+        };
+        let result = decoded.and_then(|ready| {
+            if let Some(file) = ready.staged {
+                file.persist(self.root.join("wallpaper"))
+                    .map_err(|_| "Could not save your wallpaper")?;
+                self.art.scene_key = Some(SCENES.len());
+                self.data.plain = false;
+                self.data.custom_wall = true;
+                self.data.rotate_scenes = false;
+                self.dirty = true;
+            }
+            Ok(ready.image)
+        });
+        match result {
+            Ok(image) => {
+                self.art.wall = Some(ctx.load_texture("wallpaper", image, TextureOptions::LINEAR))
+            }
+            Err(e) if import => {
+                self.art.clear_wall();
+                self.flash(e)
+            }
+            Err(_) if self.data.custom_wall => {
+                self.data.custom_wall = false;
+                self.dirty = true;
+                self.art.clear_wall();
+                self.flash("Wallpaper unavailable. Using a built-in scene.")
+            }
+            Err(e) => self.flash(e),
+        }
+    }
+
     pub fn wallpaper(&mut self, ui: &Ui, r: Rect) {
         let t = self.theme();
         if self.data.plain {
-            self.art.wall = None;
-            self.art.scene_key = None;
+            self.art.clear_wall();
             ui.painter().rect_filled(r, 0., t.field);
             return;
         }
@@ -75,23 +266,24 @@ impl Browser {
         } else {
             idx
         };
-        if self.art.scene_key != Some(key) || self.art.wall.is_none() {
-            if self.data.custom_wall {
-                let file = self.root.join("wallpaper");
-                self.art.wall = std::fs::metadata(&file)
-                    .ok()
-                    .filter(|m| m.len() <= 24 * 1024 * 1024)
-                    .and_then(|_| std::fs::read(file).ok())
-                    .and_then(|bytes| texture(ui.ctx(), &bytes).ok());
-                if self.art.wall.is_none() {
-                    self.data.custom_wall = false;
-                    self.flash("Wallpaper unavailable. Using a built-in scene.");
-                }
-            }
-            if !self.data.custom_wall {
-                self.art.wall = texture(ui.ctx(), SCENES[idx].full).ok()
-            }
+        if self.art.scene_key != Some(key) && !self.art.decoder.importing {
+            let source = if self.data.custom_wall {
+                self.art.wall = None;
+                Source::Photo(self.root.join("wallpaper"))
+            } else {
+                self.art.wall = self
+                    .art
+                    .thumbs
+                    .get(idx)
+                    .cloned()
+                    .or_else(|| texture(ui.ctx(), SCENES[idx].preview).ok());
+                Source::Scene(idx)
+            };
             self.art.scene_key = Some(key);
+            self.art.decoder.start(ui.ctx(), source);
+        }
+        if self.art.wall.is_none() {
+            ui.painter().rect_filled(r, 0., rgb(0x171c29));
         }
         if let Some(wall) = &self.art.wall {
             let p = ui.painter();
@@ -115,28 +307,13 @@ impl Browser {
         else {
             return;
         };
-        if std::fs::metadata(&path).map_or(true, |m| m.len() > 24 * 1024 * 1024) {
-            self.flash("Choose an image under 24 MB");
-            return;
-        }
-        let result = std::fs::read(path)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| {
-                let wall = texture(c, &bytes)?;
-                std::fs::write(self.root.join("wallpaper"), bytes).map_err(|e| e.to_string())?;
-                Ok(wall)
-            });
-        match result {
-            Ok(wall) => {
-                self.art.wall = Some(wall);
-                self.art.scene_key = Some(SCENES.len());
-                self.data.plain = false;
-                self.data.custom_wall = true;
-                self.data.rotate_scenes = false;
-                self.dirty = true
-            }
-            Err(e) => self.flash(&e),
-        }
+        self.art.decoder.start(
+            c,
+            Source::Import {
+                path,
+                root: self.root.clone(),
+            },
+        );
     }
     pub fn gallery(&mut self, ui: &mut Ui) {
         let t = self.theme();
@@ -201,10 +378,12 @@ impl Browser {
             if selected {
                 let at = a.right_top() + vec2(-16., 16.);
                 p.circle_filled(at, 10., t.accent);
-                self.art.icon(p, "check", at, 14., rgb(0x121720));
+                self.art.icon(p, "check", at, 14., ink_on(t.accent));
             }
             if res.clicked() {
                 if plain {
+                    self.art.decoder.cancel();
+                    self.art.clear_wall();
                     self.data.plain = true;
                     self.data.rotate_scenes = false;
                     self.data.custom_wall = false;
@@ -215,13 +394,20 @@ impl Browser {
             }
         }
         ui.add_space(4.);
-        if self.row(ui, "image", "Choose a photo…", "") {
+        let action = if self.art.wall_loading() && self.art.decoder.importing {
+            "Loading photo…"
+        } else {
+            "Choose a photo…"
+        };
+        if self.row(ui, "image", action, "") {
             self.choose_wall(ui.ctx())
         }
         if !self.data.custom_wall
             && self.root.join("wallpaper").is_file()
             && self.row(ui, "images", "Use my last photo", "")
         {
+            self.art.decoder.cancel();
+            self.art.clear_wall();
             self.data.custom_wall = true;
             self.data.plain = false;
             self.data.rotate_scenes = false;
@@ -229,6 +415,8 @@ impl Browser {
         }
         if toggle(ui, t, "Change scene daily", &mut self.data.rotate_scenes) {
             if self.data.rotate_scenes {
+                self.art.decoder.cancel();
+                self.art.clear_wall();
                 self.data.custom_wall = false;
                 self.data.plain = false;
             }
@@ -248,6 +436,88 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn settle(b: &mut Browser, c: &Context) {
+        let start = Instant::now();
+        while b.art.wall_loading() {
+            assert!(start.elapsed() < Duration::from_secs(12));
+            b.wall_tick(c);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn preview_precedes_full_texture_and_plain_mode_releases_it() {
+        let c = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Browser::new(&c, dir.path().to_owned(), false);
+        let show = |b: &mut Browser| {
+            let _ = c.run(RawInput::default(), |ctx| {
+                CentralPanel::default().show(ctx, |ui| b.wallpaper(ui, ui.max_rect()));
+            });
+        };
+        show(&mut b);
+        assert!(b.art.wall_loading());
+        assert!(b.art.wall.as_ref().unwrap().size()[0] <= 320);
+        b.pick_scene(2);
+        show(&mut b);
+        settle(&mut b, &c);
+        assert_eq!(b.art.scene_key, Some(2));
+        assert!(b.art.wall.as_ref().unwrap().size()[0] > 320);
+        b.data.plain = true;
+        show(&mut b);
+        assert!(!b.art.wall_loading());
+        assert!(b.art.wall.is_none());
+        assert!(b.art.scene_key.is_none());
+    }
+
+    #[test]
+    fn only_a_current_successful_photo_import_replaces_previous_bytes() {
+        let c = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Browser::new(&c, dir.path().to_owned(), false);
+        let original = dir.path().join("wallpaper");
+        let selected = dir.path().join("new.webp");
+        let invalid = dir.path().join("invalid.webp");
+        std::fs::write(&original, SCENES[0].preview).unwrap();
+        std::fs::write(&selected, SCENES[1].preview).unwrap();
+        std::fs::write(&invalid, b"corrupt").unwrap();
+        let import = |path: &std::path::Path| Source::Import {
+            path: path.to_path_buf(),
+            root: dir.path().to_owned(),
+        };
+        b.art.decoder.start(&c, import(&selected));
+        b.pick_scene(2);
+        b.art.decoder.start(&c, import(&invalid));
+        settle(&mut b, &c);
+        assert!(!b.data.custom_wall);
+        assert_eq!(std::fs::read(&original).unwrap(), SCENES[0].preview);
+        b.art.decoder.start(&c, import(&selected));
+        b.art.clear_wall(); // Economy mode may evict the previous texture.
+        settle(&mut b, &c);
+        assert!(b.data.custom_wall);
+        assert_eq!(std::fs::read(&original).unwrap(), SCENES[1].preview);
+        b.art.clear_wall();
+        std::fs::remove_file(&original).unwrap();
+        b.art.decoder.start(&c, Source::Photo(original));
+        settle(&mut b, &c);
+        assert!(!b.data.custom_wall);
+        assert!(b.art.wall.is_none());
+    }
+
+    #[test]
+    fn reject_oversized_wallpaper_before_decoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.webp");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(MAX_FILE + 1)
+            .unwrap();
+        assert_eq!(
+            Source::Photo(path).decode().err(),
+            Some("Choose an image under 24 MB")
+        );
+    }
     #[test]
     fn cover_always_crops_centered() {
         for area in [vec2(340., 800.), vec2(1280., 720.), vec2(2560., 900.)] {

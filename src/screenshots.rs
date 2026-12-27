@@ -200,6 +200,10 @@ impl Browser {
             self.scene_fixture(c, name);
             c.send_viewport_cmd(ViewportCommand::InnerSize(vec2(w, h)));
         }
+        if self.capture.step == 5 && self.art.wall_loading() {
+            c.request_repaint_after(Duration::from_millis(10));
+            return;
+        }
         if self.capture.step == 5 {
             c.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
         }
@@ -242,6 +246,8 @@ impl Browser {
             "One local page",
             "One local page and 20 sleeping tabs",
             "Two loaded pages",
+            "One page active and one idle",
+            "One active after unloading the idle page",
             "Start page after unloading",
         ];
         let step = self.capture.step;
@@ -250,6 +256,10 @@ impl Browser {
             return;
         }
         if self.capture.started.is_none() {
+            if step == 4 && cfg!(windows) && !self.tabs[0].pause.paused() {
+                c.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
             if (1..=3).contains(&step) {
                 let t = &self.tabs[self.active];
                 if t.busy || t.view.is_none() || t.title != "Browserust Start" {
@@ -277,6 +287,10 @@ impl Browser {
             }
             2 => self.open(origin, false),
             3 => {
+                self.tabs[0].inactive = Some(Instant::now() - Duration::from_secs(31));
+            }
+            4 => self.sleep_others(),
+            5 => {
                 self.open(String::new(), false);
                 self.sleep_others();
             }

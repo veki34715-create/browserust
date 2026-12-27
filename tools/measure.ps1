@@ -28,7 +28,7 @@ try {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $i=0
     $results = while (!$test.WaitForExit(200)) {
-        if ($watch.Elapsed.TotalSeconds -gt 100) { throw 'Workload timed out' }
+        if ($watch.Elapsed.TotalSeconds -gt 120) { throw 'Workload timed out' }
         $labels = @(Get-Content -LiteralPath $path)
         if ($labels.Count -le $i) { continue }
         $label = $labels[$i]
@@ -46,7 +46,7 @@ try {
             CpuPercentOneCore = [math]::Round(100*($last.Cpu-$first.Cpu)/($last.Time-$first.Time).TotalSeconds,2)
         }
     }
-    if ($test.ExitCode -ne 0 -or $i -ne 5) {throw 'Measurement did not complete'}
+    if ($test.ExitCode -ne 0 -or $i -ne 7) {throw 'Measurement did not complete'}
     $results | Export-Csv -Path 'target/measurements.csv'
     $results | Format-Table -AutoSize
 } finally {

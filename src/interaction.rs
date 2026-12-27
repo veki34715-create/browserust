@@ -510,3 +510,77 @@ fn cached_suggestions_are_reset_across_private_boundary() {
     s.type_text("example");
     assert!(s.b.suggestions(true).is_empty());
 }
+
+#[test]
+fn encrypted_vault_themes_and_protection_are_searchable() {
+    let mut s = Shell::new();
+    for (q, expected) in [
+        ("vault", Panel::Vault),
+        ("ad blocker", Panel::Protection),
+        ("theme designer", Panel::Themes),
+    ] {
+        s.press(Key::K, CMD);
+        s.type_text(q);
+        s.press(Key::Enter, NONE);
+        assert_eq!(s.b.panel, expected);
+        s.press(Key::Escape, NONE);
+        assert_eq!(s.b.panel, Panel::Web);
+    }
+}
+
+#[test]
+fn toolbar_shield_adds_and_persists_only_normalized_hosts() {
+    let mut s = Shell::new();
+    s.click(1150., 62.);
+    assert_eq!(s.b.panel, Panel::Protection);
+    s.click(1012., 322.);
+    s.type_text("https://Ads.EXAMPLE.org/ad.js?private=123");
+    s.press(Key::Enter, NONE);
+    assert_eq!(s.b.data.protection.custom, ["ads.example.org"]);
+    s.b.save_profile();
+    let raw = std::fs::read_to_string(s.b.root.join("profile.json")).unwrap();
+    assert!(!raw.contains("private=123"));
+    let restored = Browser::new(&Context::default(), s.b.root.clone(), false);
+    assert_eq!(restored.data.protection.custom, ["ads.example.org"]);
+    assert!(!restored.data.protection.disabled);
+}
+
+#[test]
+fn sidebar_expands_saved_groups_and_reuses_one_or_all_pages() {
+    let mut s = Shell::new();
+    s.b.data.vertical = true;
+    s.b.data.groups.push(TabGroup {
+        name: "Work".into(),
+        pages: defaults().into_iter().take(2).collect(),
+    });
+    s.b.go("https://github.com/");
+    s.b.open(String::new(), false);
+    s.settle();
+    s.click(60., 236.);
+    assert_eq!(s.b.rail_group.as_deref(), Some("Work"));
+    s.click(66., 309.);
+    assert_eq!(s.url(), "https://github.com/");
+    assert_eq!(s.b.tabs.len(), 2);
+    s.click(191., 237.);
+    assert_eq!(s.url(), "https://www.youtube.com/");
+    assert_eq!(s.b.tabs.len(), 3);
+    s.click(60., 236.);
+    assert!(s.b.rail_group.is_none());
+}
+
+#[test]
+fn final_save_waits_for_older_snapshot_and_preserves_latest_changes() {
+    let mut s = Shell::new();
+    s.b.data.restore = true;
+    s.b.go("https://initial.example/");
+    s.b.save_after = Some(Instant::now());
+    s.b.persist_changes(&s.ctx);
+    assert!(s.b.writing.is_some());
+    s.b.go("https://final.example/");
+    s.b.open("https://private.example/".into(), true);
+    s.b.save_profile();
+    let raw = std::fs::read_to_string(s.b.root.join("profile.json")).unwrap();
+    assert!(!raw.contains("private.example"));
+    let restored: Profile = serde_json::from_str(&raw).unwrap();
+    assert_eq!(restored.session, ["https://final.example/"]);
+}
