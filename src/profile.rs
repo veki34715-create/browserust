@@ -2,10 +2,12 @@ use serde::{Deserialize, Serialize};
 use std::{io, path::Path};
 use url::Url;
 
-pub const SEARCH: [(&str, &str); 3] = [
+pub const SEARCH: [(&str, &str); 5] = [
     ("DuckDuckGo", "https://duckduckgo.com/"),
     ("Google", "https://www.google.com/search"),
     ("Brave", "https://search.brave.com/search"),
+    ("Bing", "https://www.bing.com/search"),
+    ("Ecosia", "https://www.ecosia.org/search"),
 ];
 
 pub fn allowed(raw: &str) -> bool {
@@ -22,11 +24,19 @@ pub fn resolve(raw: &str, engine: usize) -> Option<String> {
         return None;
     }
     let host = s.split(['/', '?', '#']).next()?;
-    let explicit = s.contains("://") && !host.contains(' ');
+    let explicit = s
+        .split_once("://")
+        .is_some_and(|(prefix, _)| !prefix.contains(char::is_whitespace));
     let local = host.split(':').next() == Some("localhost")
         || host.starts_with("127.")
         || host.starts_with("[::1]");
-    if explicit || (!host.contains(' ') && (local || host.contains('.') || host.starts_with('['))) {
+    if !explicit && (s.starts_with("//") || s.contains('@') && !s.contains(' ')) {
+        return None;
+    }
+    if explicit
+        || (!s.contains(char::is_whitespace)
+            && (local || host.contains('.') || host.starts_with('[')))
+    {
         let candidate = if explicit {
             s.to_owned()
         } else {
@@ -34,12 +44,32 @@ pub fn resolve(raw: &str, engine: usize) -> Option<String> {
         };
         return allowed(&candidate).then(|| Url::parse(&candidate).unwrap().to_string());
     }
-    if Url::parse(s).is_ok() {
+    if Url::parse(s).is_ok() && !s.starts_with("site:") {
         return None;
     }
     let mut u = Url::parse(SEARCH.get(engine)?.1).ok()?;
     u.query_pairs_mut().append_pair("q", s);
     Some(u.into())
+}
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Link {
+    pub name: String,
+    pub url: String,
+}
+pub fn defaults() -> Vec<Link> {
+    [
+        ("YouTube", "https://www.youtube.com/"),
+        ("GitHub", "https://github.com/"),
+        ("Reddit", "https://www.reddit.com/"),
+        ("Spotify", "https://open.spotify.com/"),
+        ("Wikipedia", "https://www.wikipedia.org/"),
+    ]
+    .into_iter()
+    .map(|(name, url)| Link {
+        name: name.into(),
+        url: url.into(),
+    })
+    .collect()
 }
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -52,15 +82,120 @@ pub struct Profile {
     pub search: usize,
     pub forget: bool,
     pub economy: bool,
+    pub reading: Vec<String>,
+    pub names: std::collections::BTreeMap<String, String>,
+    pub shortcuts: Option<Vec<Link>>,
+    pub pins: Vec<String>,
+    pub selected: usize,
+    pub bar: bool,
+    pub vertical: bool,
+    pub plain: bool,
+    pub twelve: bool,
+    pub hide_clock: bool,
+    pub hide_links: bool,
+    pub deny_permissions: bool,
+    pub autofill: bool,
+    pub disable_scripts: bool,
+    pub extensions: bool,
+    pub custom_wall: bool,
+    pub home: String,
+    pub no_suggestions: bool,
+    pub idle_minutes: u32,
+    pub accent: usize,
+    pub folders: std::collections::BTreeMap<String, String>,
+    pub zoom: i32,
 }
 impl Profile {
+    pub fn normalize(&mut self) {
+        if self.search >= SEARCH.len() {
+            self.search = 0
+        }
+        if !(50..=250).contains(&self.zoom) {
+            self.zoom = 100
+        }
+        self.shortcuts
+            .get_or_insert_with(defaults)
+            .retain(|v| allowed(&v.url));
+        for list in [
+            &mut self.bookmarks,
+            &mut self.history,
+            &mut self.session,
+            &mut self.reading,
+            &mut self.pins,
+        ] {
+            list.retain(|s| allowed(s))
+        }
+        if !allowed(&self.home) {
+            self.home.clear()
+        }
+    }
+    pub fn forget_url(&mut self, s: &str) {
+        self.history.retain(|a| a != s);
+        if !self.bookmarks.iter().chain(&self.reading).any(|a| a == s) {
+            self.names.remove(s);
+        }
+    }
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+        self.names
+            .retain(|u, _| self.bookmarks.contains(u) || self.reading.contains(u));
+    }
+    pub fn import(&mut self, raw: &str) -> usize {
+        let doc = scraper::Html::parse_document(raw);
+        let links = scraper::Selector::parse("a[href]").unwrap();
+        let mut existing: std::collections::HashSet<String> =
+            self.bookmarks.iter().cloned().collect();
+        let mut n = 0;
+        for a in doc.select(&links).take(10000) {
+            let url = a.attr("href").unwrap();
+            if !allowed(url) || url.len() > 8192 || !existing.insert(url.to_string()) {
+                continue;
+            }
+            let name: String = a
+                .text()
+                .collect::<String>()
+                .trim()
+                .chars()
+                .take(120)
+                .collect();
+            self.bookmarks.push(url.into());
+            if !name.is_empty() {
+                self.names.insert(url.into(), name);
+            }
+            n += 1;
+        }
+        n
+    }
+    pub fn export(&self) -> String {
+        fn esc(s: &str) -> String {
+            s.replace('&', "&amp;")
+                .replace('"', "&quot;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+        }
+        let mut out = String::from(
+            "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n",
+        );
+        for u in &self.bookmarks {
+            out.push_str(&format!(
+                "<DT><A HREF=\"{}\">{}</A>\n",
+                esc(u),
+                esc(self.names.get(u).unwrap_or(u))
+            ))
+        }
+        out.push_str("</DL><p>\n");
+        out
+    }
     pub fn visit(&mut self, s: &str) {
         if self.forget || !allowed(s) {
             return;
         }
         self.history.retain(|v| v != s);
         self.history.insert(0, s.into());
-        self.history.truncate(500)
+        if self.history.len() > 500 {
+            let last = self.history.pop().unwrap();
+            self.forget_url(&last)
+        }
     }
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let mut f = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
@@ -113,6 +248,47 @@ mod tests {
         p.visit("https://secret.com");
         assert_eq!(p.history.len(), 500);
         assert!(p.history[0].ends_with("/7"))
+    }
+    #[test]
+    fn legacy_profile() {
+        let mut p: Profile =
+            serde_json::from_str(r#"{"search":27,"bookmarks":["https://a.com","file:///tmp/x"]}"#)
+                .unwrap();
+        p.normalize();
+        assert_eq!(p.bookmarks, ["https://a.com"]);
+        assert_eq!(p.search, 0);
+        assert_eq!(p.zoom, 100);
+        assert_eq!(p.shortcuts.unwrap().len(), 5);
+    }
+    #[test]
+    fn exchange() {
+        let mut p = Profile::default();
+        assert_eq!(p.import(r#"<a href="javascript:alert(1)">bad</a><a href='https://a.b/?q=a&amp;b=2'>A &amp; B</a>"#),1);
+        let mut other = Profile::default();
+        assert_eq!(other.import(&p.export()), 1);
+        assert_eq!(other.import(&p.export()), 0);
+        assert_eq!(p.names, other.names);
+    }
+    #[test]
+    fn clear_titles() {
+        let mut p = Profile::default();
+        p.names.insert("https://a.b".into(), "Example".into());
+        p.visit("https://a.b");
+        p.clear_history();
+        assert!(p.names.is_empty());
+    }
+    #[test]
+    fn search_contains_dot() {
+        assert!(
+            resolve("site:example.com rust", 1)
+                .unwrap()
+                .contains("google.com/search")
+        );
+        assert!(
+            resolve("rust-lang.org news", 0)
+                .unwrap()
+                .contains("duckduckgo.com")
+        );
     }
     #[test]
     fn storage() {

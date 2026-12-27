@@ -1,6 +1,13 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod actions;
+mod art;
+mod panels;
+mod platform;
 mod profile;
 mod ui;
+use actions::is_command;
+use art::*;
+
 use eframe::egui::{self, *};
 use profile::*;
 use std::{
@@ -21,6 +28,9 @@ struct Tab {
     busy: bool,
     zoom: i32,
     failed: bool,
+    pinned: bool,
+    muted: bool,
+    inactive: Option<Instant>,
 }
 impl Tab {
     fn sleep(&mut self) {
@@ -35,6 +45,9 @@ enum Event {
     Page(String, bool),
     Popup(String),
     Download(String),
+    Location,
+    Command(String, bool),
+    Found(bool),
 }
 #[derive(PartialEq, Clone, Copy)]
 enum Panel {
@@ -43,6 +56,17 @@ enum Panel {
     History,
     Settings,
     Downloads,
+    Menu,
+    Tabs,
+    Customize,
+    Shortcut,
+    Reading,
+    Info,
+    Edit,
+    Privacy,
+    Clear,
+    TabTools,
+    Engines,
 }
 struct Browser {
     tabs: Vec<Tab>,
@@ -57,7 +81,24 @@ struct Browser {
     address: String,
     filter: String,
     panel: Panel,
-    collapsed: bool,
+    art: Art,
+    root: PathBuf,
+    ext: bool,
+    scratch: String,
+    name: String,
+    index: Option<usize>,
+    query: String,
+    find: Option<String>,
+    focus_find: bool,
+    scroll_to: bool,
+    suggestion: Option<usize>,
+    suggest: bool,
+    folder: String,
+    fullscreen: bool,
+    home_input: String,
+    toast: Option<(String, Instant)>,
+    menu_tab: usize,
+    focus_query: bool,
     focus: bool,
     editing: bool,
     dirty: bool,
@@ -70,7 +111,7 @@ struct Browser {
 impl Browser {
     fn new(cc: &eframe::CreationContext<'_>, root: PathBuf, smoke: bool) -> Self {
         let file = root.join("profile.json");
-        let (data, path, notice) =
+        let (mut data, path, notice) =
             match std::fs::read(&file).and_then(|b| Ok(serde_json::from_slice::<Profile>(&b)?)) {
                 Ok(v) => (v, Some(file), String::new()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -82,6 +123,10 @@ impl Browser {
                     "Profile unreadable. Changes will not be saved.".into(),
                 ),
             };
+        data.normalize();
+        let ext = cfg!(windows) && data.extensions;
+        platform::fonts(&cc.egui_ctx);
+        let art = Art::new(&cc.egui_ctx);
         let (tx, rx) = channel();
         let icon = icon();
         let logo = cc.egui_ctx.load_texture(
@@ -97,13 +142,30 @@ impl Browser {
             closed: vec![],
             data,
             path,
-            context: WebContext::new(Some(root.join("web"))),
+            context: WebContext::new(Some(root.join(if ext { "web-extensions" } else { "web" }))),
             tx,
             rx,
             address: String::new(),
             filter: String::new(),
             panel: Panel::Web,
-            collapsed: false,
+            art,
+            root,
+            ext,
+            scratch: String::new(),
+            name: String::new(),
+            index: None,
+            query: String::new(),
+            find: None,
+            focus_find: false,
+            scroll_to: true,
+            suggestion: None,
+            suggest: false,
+            folder: String::new(),
+            fullscreen: false,
+            home_input: String::new(),
+            toast: None,
+            menu_tab: 0,
+            focus_query: false,
             focus: false,
             editing: false,
             dirty: false,
@@ -116,6 +178,10 @@ impl Browser {
         if smoke {
             b.open(smoke_url(), false)
         } else {
+            for url in b.data.pins.clone().into_iter().take(50) {
+                b.open(url, false);
+                b.tabs[b.active].pinned = true;
+            }
             if b.data.restore {
                 for s in b
                     .data
@@ -127,6 +193,9 @@ impl Browser {
                 {
                     b.open(s, false)
                 }
+            }
+            if !b.tabs.is_empty() {
+                b.select(b.data.selected.min(b.tabs.len() - 1));
             }
             for s in std::env::args().skip(1).filter(|s| allowed(s)) {
                 b.open(s, false)
@@ -143,15 +212,25 @@ impl Browser {
             id: self.next,
             url,
             private,
-            zoom: 100,
+            zoom: self.data.zoom,
             ..Default::default()
         });
         self.select(self.tabs.len() - 1)
     }
     fn select(&mut self, i: usize) {
+        if let Some(old) = self.tabs.get_mut(self.active) {
+            old.inactive = Some(Instant::now())
+        }
         self.active = i;
+        self.tabs[i].inactive = None;
+        self.scroll_to = true;
+        self.suggest = false;
+        self.suggestion = None;
+        self.find = None;
+        self.home_input.clear();
+        self.query.clear();
         self.address = self.tabs[i].url.clone();
-        self.focus = self.address.is_empty();
+        self.focus = false;
         self.editing = false;
         self.panel = Panel::Web;
         self.filter.clear();
@@ -182,11 +261,15 @@ impl Browser {
         }
     }
     fn go(&mut self, raw: &str) {
+        self.suggest = false;
+        self.suggestion = None;
         let Some(url) = resolve(raw, self.data.search) else {
             self.notice = "Enter an HTTP or HTTPS address or a search.".into();
             return;
         };
         self.notice.clear();
+        self.home_input.clear();
+        self.find = None;
         let t = &mut self.tabs[self.active];
         if let Some(v) = &t.view {
             if let Err(e) = v.load_url(&url) {
@@ -194,6 +277,7 @@ impl Browser {
                 return;
             }
         }
+        t.busy = true;
         t.url = url.clone();
         t.title.clear();
         t.failed = false;
@@ -214,11 +298,42 @@ impl Browser {
             };
             let t = &mut self.tabs[i];
             match event {
+                Event::Command(key, shift) => {
+                    if i == self.active {
+                        self.command(ctx, &key, shift)
+                    }
+                }
+                Event::Found(ok) => {
+                    if i == self.active && !ok {
+                        self.flash("No match found")
+                    }
+                }
+                Event::Location => {
+                    if let Ok(url) = t.view.as_ref().unwrap().url() {
+                        if allowed(&url) && t.url != url {
+                            t.url = url.clone();
+                            if i == self.active && !self.editing {
+                                self.address = url
+                            }
+                            if !t.private {
+                                self.dirty = true;
+                            }
+                        }
+                    }
+                }
                 Event::Title(s) => {
                     if self.smoke.is_some() && s == "Browserust-ready" {
                         std::process::exit(0)
                     }
-                    t.title = s.chars().filter(|c| !c.is_control()).take(100).collect()
+                    t.title = s.chars().filter(|c| !c.is_control()).take(120).collect();
+                    if !t.private
+                        && !t.title.is_empty()
+                        && (self.data.history.contains(&t.url)
+                            || self.data.bookmarks.contains(&t.url))
+                    {
+                        self.data.names.insert(t.url.clone(), t.title.clone());
+                        self.dirty = true;
+                    }
                 }
                 Event::Page(s, done) => {
                     t.busy = !done;
@@ -229,6 +344,9 @@ impl Browser {
                         }
                         if !t.private && done {
                             self.data.visit(&s);
+                            if !self.data.forget && !t.title.is_empty() {
+                                self.data.names.insert(s.clone(), t.title.clone());
+                            }
                             self.dirty = true
                         }
                     }
@@ -264,11 +382,12 @@ impl Browser {
             position: wry::dpi::PhysicalPosition::new(x, y).into(),
             size: wry::dpi::PhysicalSize::new(w, h).into(),
         };
-        let show = self.panel == Panel::Web && w > 0 && h > 0;
+        let show = w > 0 && h > 0 && !self.suggest;
         for (i, t) in self.tabs.iter_mut().enumerate() {
             if (i != self.active || !show) && t.visible {
                 if let Some(v) = &t.view {
                     let _ = v.set_visible(false);
+                    platform::low_memory(v, true);
                 }
                 t.visible = false;
             }
@@ -290,8 +409,11 @@ impl Browser {
                 }
             };
             let (title, page, popup, download) = (send(), send(), send(), send());
+            let controller = send();
             let builder = WebViewBuilder::new_with_web_context(&mut self.context)
                 .with_incognito(t.private)
+                .with_general_autofill_enabled(self.data.autofill && !t.private)
+                .with_devtools(true)
                 .with_bounds(rect)
                 .with_url(&t.url)
                 .with_navigation_handler(|s| allowed(&s) || s == "about:blank")
@@ -311,8 +433,35 @@ impl Browser {
                 .with_on_page_load_handler(move |e, s| {
                     page(Event::Page(s, matches!(e, PageLoadEvent::Finished)))
                 });
+            let builder = if self.data.deny_permissions {
+                builder.with_permission_handler(|_| wry::PermissionResponse::Deny)
+            } else {
+                builder
+            };
+            let builder = if self.data.disable_scripts {
+                builder.with_javascript_disabled()
+            } else {
+                builder
+            };
+            #[cfg(windows)]
+            let builder = if self.ext {
+                use wry::WebViewBuilderExtWindows;
+                let b = builder.with_browser_extensions_enabled(true);
+                let path = self.root.join("Extensions");
+                if path.is_dir() && !t.private {
+                    b.with_extensions_path(path)
+                } else {
+                    b
+                }
+            } else {
+                builder
+            };
             match builder.build_as_child(frame) {
                 Ok(v) => {
+                    platform::attach(&v, controller);
+                    if t.muted {
+                        platform::mute(&v, true);
+                    }
                     t.visible = true;
                     t.busy = true;
                     if t.zoom != 100 {
@@ -335,11 +484,9 @@ impl Browser {
             self.bounds = Some(key)
         }
         if !t.visible {
+            platform::low_memory(v, false);
             let _ = v.set_visible(true);
             t.visible = true;
-        }
-        if self.editing {
-            let _ = v.focus_parent();
         }
     }
     fn save_profile(&mut self) {
@@ -347,10 +494,20 @@ impl Browser {
             return;
         }
         self.dirty = false;
+        self.data.pins = self
+            .tabs
+            .iter()
+            .filter(|t| t.pinned && !t.private && !t.url.is_empty())
+            .map(|t| t.url.clone())
+            .collect();
+        self.data.selected = self.tabs[..self.active]
+            .iter()
+            .filter(|t| !t.private && !t.url.is_empty())
+            .count();
         self.data.session = if self.data.restore {
             self.tabs
                 .iter()
-                .filter(|t| !t.private && !t.url.is_empty())
+                .filter(|t| !t.pinned && !t.private && !t.url.is_empty())
                 .map(|t| t.url.clone())
                 .collect()
         } else {
@@ -378,6 +535,20 @@ impl eframe::App for Browser {
             }
         }
         self.events(ctx);
+        if self.data.idle_minutes > 0 {
+            let limit = Duration::from_secs(self.data.idle_minutes as u64 * 60);
+            for t in &mut self.tabs {
+                if let Some(last) = t.inactive {
+                    if t.view.is_some() && !t.pinned {
+                        if last.elapsed() >= limit {
+                            t.sleep()
+                        } else {
+                            ctx.request_repaint_after(limit.saturating_sub(last.elapsed()))
+                        }
+                    }
+                }
+            }
+        }
         let rect = self.draw(ctx);
         self.display(frame, ctx, rect);
         self.save_profile();
@@ -413,7 +584,8 @@ fn main() -> eframe::Result {
         }));
     }
     let smoke = std::env::args().any(|a| a == "--smoke-test");
-    let tmp = smoke.then(|| tempfile::tempdir().unwrap());
+    let tmp = (smoke || std::env::args().any(|a| a == "--temporary-profile"))
+        .then(|| tempfile::tempdir().unwrap());
     let root = tmp
         .as_ref()
         .map(|t| t.path().to_owned())
@@ -427,7 +599,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_icon(icon())
-            .with_inner_size([1230., 800.])
+            .with_decorations(!cfg!(windows))
+            .with_inner_size([1280., 820.])
             .with_min_inner_size([740., 480.]),
         ..Default::default()
     };

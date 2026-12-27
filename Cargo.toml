@@ -1,6 +1,6 @@
 [package]
 name = "browserust"
-version = "1.0.0"
+version = "1.1.0"
 license = "MIT"
 edition = "2024"
 description = "Local-first desktop browser"
@@ -8,7 +8,11 @@ repository = "https://github.com/veki34715-create/browserust"
 
 [dependencies]
 eframe = { version = "0.33", default-features = false, features = ["glow","default_fonts","x11"] }
-wry = "0.58.2"
+wry = { version = "0.58.2", features = ["devtools"] }
+chrono = "0.4"
+rfd = "0.15"
+scraper = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg","png","webp"] }
 url = "2"
 directories = "6"
 serde = {version="1", features=["derive"]}
@@ -17,6 +21,7 @@ tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+webkit2gtk = "3"
 winit = {version="0.30",default-features=false,features=["x11"]}
 x11-dl = "2"
 
@@ -26,3 +31,7 @@ winresource = "0.1"
 [profile.release]
 strip = true
 codegen-units = 8
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }

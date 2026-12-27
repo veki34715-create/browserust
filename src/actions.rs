@@ -1,0 +1,342 @@
+use super::*;
+pub fn is_command(key: &str, shift: bool) -> bool {
+    matches!(
+        key,
+        "T" | "W"
+            | "R"
+            | "L"
+            | "D"
+            | "F"
+            | "J"
+            | "H"
+            | "K"
+            | "P"
+            | "Tab"
+            | "Plus"
+            | "Minus"
+            | "F11"
+            | "F12"
+            | "Back"
+            | "Forward"
+            | "0"
+            | "1"
+            | "2"
+            | "3"
+            | "4"
+            | "5"
+            | "6"
+            | "7"
+            | "8"
+            | "9"
+    ) || (shift && matches!(key, "B" | "N" | "A" | "O" | "I"))
+}
+pub fn shortcut_url(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() || s.contains(char::is_whitespace) {
+        return None;
+    }
+    let u = if s.contains("://") {
+        s.to_owned()
+    } else {
+        format!("https://{s}")
+    };
+    allowed(&u).then(|| url::Url::parse(&u).unwrap().to_string())
+}
+impl Browser {
+    pub fn flash(&mut self, s: &str) {
+        self.toast = Some((s.to_string(), Instant::now()));
+    }
+    pub fn panel(&mut self, p: Panel) {
+        self.suggest = false;
+        self.suggestion = None;
+        self.panel =
+            if p == self.panel && !matches!(p, Panel::Shortcut | Panel::Edit | Panel::TabTools) {
+                Panel::Web
+            } else {
+                p
+            };
+        self.filter.clear();
+        self.query.clear();
+        self.folder.clear();
+        self.focus_query = matches!(
+            self.panel,
+            Panel::Tabs | Panel::History | Panel::Bookmarks | Panel::Reading
+        );
+        if p == Panel::Settings {
+            self.scratch = self.data.home.clone()
+        }
+        if let Some(v) = &self.tabs[self.active].view {
+            let _ = v.focus_parent();
+        }
+    }
+    pub fn command(&mut self, c: &Context, key: &str, shift: bool) {
+        let i = self.active;
+        match key {
+            "T" if shift => self.reopen(),
+            "N" if shift => self.open(String::new(), true),
+            "T" => self.open(String::new(), self.tabs[i].private),
+            "W" => self.close(i),
+            "L" | "K" => {
+                self.focus = true;
+                self.suggest = false;
+                if let Some(v) = &self.tabs[i].view {
+                    let _ = v.focus_parent();
+                }
+            }
+            "D" => self.bookmark(),
+            "O" if shift => self.panel(Panel::Bookmarks),
+            "B" if shift => {
+                self.data.bar = !self.data.bar;
+                self.dirty = true
+            }
+            "A" if shift => self.panel(Panel::Tabs),
+            "H" => self.panel(Panel::History),
+            "J" => self.panel(Panel::Downloads),
+            "F" => {
+                if let Some(v) = &self.tabs[i].view {
+                    let _ = v.focus_parent();
+                    self.find = Some(String::new());
+                    self.focus_find = true;
+                    self.panel = Panel::Web;
+                }
+            }
+            "Tab" => {
+                self.select((i + if shift { self.tabs.len() - 1 } else { 1 }) % self.tabs.len())
+            }
+            "F11" => {
+                self.fullscreen = !self.fullscreen;
+                c.send_viewport_cmd(ViewportCommand::Fullscreen(self.fullscreen));
+            }
+            "Minus" => self.zoom(-10),
+            "Plus" => self.zoom(10),
+            "0" => self.zoom(0),
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
+                let n = if key == "9" {
+                    self.tabs.len() - 1
+                } else {
+                    key.parse::<usize>().unwrap() - 1
+                };
+                if n < self.tabs.len() {
+                    self.select(n)
+                }
+            }
+            "Back" if self.panel != Panel::Web => self.panel(Panel::Web),
+            "R" if self.tabs[i].view.is_none() => self.tabs[i].failed = false,
+            _ => {
+                if let Some(v) = &self.tabs[i].view {
+                    let result = match key {
+                        "P" => v.print(),
+                        "R" => v.reload(),
+                        "Back" => v.go_back(),
+                        "Forward" => v.go_forward(),
+                        "Stop" => v.evaluate_script("window.stop()"),
+                        "F12" | "I" => {
+                            v.open_devtools();
+                            Ok(())
+                        }
+                        _ => Ok(()),
+                    };
+                    if let Err(e) = result {
+                        self.flash(&e.to_string())
+                    }
+                }
+            }
+        }
+        c.request_repaint()
+    }
+    pub fn keys(&mut self, c: &Context) {
+        let keys = c.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| {
+                    if let egui::Event::Key {
+                        key,
+                        modifiers,
+                        pressed: true,
+                        ..
+                    } = e
+                    {
+                        let k = match key {
+                            Key::Escape => Some("Escape"),
+                            Key::F5 => Some("R"),
+                            Key::F11 => Some("F11"),
+                            Key::F12 => Some("F12"),
+                            Key::ArrowLeft if modifiers.alt => Some("Back"),
+                            Key::ArrowRight if modifiers.alt => Some("Forward"),
+                            Key::Equals | Key::Plus if modifiers.command => Some("Plus"),
+                            Key::Minus if modifiers.command => Some("Minus"),
+                            _ if modifiers.command && is_command(key.name(), modifiers.shift) => {
+                                Some(key.name())
+                            }
+                            _ => None,
+                        };
+                        k.map(|s| (s.to_string(), modifiers.shift))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+        for (key, shift) in keys {
+            if key == "Escape" {
+                if self.editing || self.suggest {
+                    self.address = self.tabs[self.active].url.clone();
+                    self.suggest = false;
+                    self.editing = false
+                } else if self.find.is_some() {
+                    self.find = None
+                } else if self.panel != Panel::Web {
+                    self.panel(Panel::Web)
+                } else if self.fullscreen {
+                    self.command(c, "F11", false)
+                } else {
+                    self.command(c, "Stop", false)
+                }
+            } else {
+                self.command(c, &key, shift)
+            }
+        }
+    }
+    pub fn find_text(&mut self, back: bool) {
+        if let (Some(q), Some(v)) = (&self.find, &self.tabs[self.active].view) {
+            if q.is_empty() {
+                return;
+            }
+            let expr = format!(
+                "window.find({},false,{},true,false,true,false)",
+                serde_json::to_string(q).unwrap(),
+                back
+            );
+            let id = self.tabs[self.active].id;
+            let tx = self.tx.clone();
+            let _ = v.evaluate_script_with_callback(&expr, move |s| {
+                let _ = tx.send((id, Event::Found(s != "false")));
+            });
+        }
+    }
+    pub fn zoom(&mut self, d: i32) {
+        let t = &mut self.tabs[self.active];
+        let target = if d == 0 {
+            100
+        } else {
+            (t.zoom + d).clamp(50, 300)
+        };
+        if let Some(v) = &t.view {
+            if v.zoom(target as f64 / 100.).is_err() {
+                self.flash("Zoom unavailable");
+                return;
+            }
+        }
+        t.zoom = target;
+        self.flash(&format!("Zoom {target}%"))
+    }
+    pub fn reopen(&mut self) {
+        if let Some(url) = self.closed.pop() {
+            self.open(url, false)
+        }
+    }
+    pub fn bookmark(&mut self) {
+        let t = &self.tabs[self.active];
+        if t.private || t.url.is_empty() {
+            self.flash("Open a regular page to bookmark it");
+            return;
+        }
+        let url = t.url.clone();
+        if self.data.bookmarks.contains(&url) {
+            self.data.bookmarks.retain(|v| v != &url);
+            self.data.folders.remove(&url);
+            self.flash("Bookmark removed")
+        } else {
+            self.data.names.insert(url.clone(), title(t));
+            self.data.bookmarks.insert(0, url);
+            self.flash("Bookmark added")
+        }
+        self.dirty = true;
+    }
+    pub fn read_later(&mut self) {
+        let t = &self.tabs[self.active];
+        if t.private || t.url.is_empty() {
+            self.flash("Open a regular page to save it");
+            return;
+        }
+        let u = t.url.clone();
+        self.dirty = true;
+        if self.data.reading.contains(&u) {
+            self.data.reading.retain(|v| v != &u);
+            self.flash("Removed from reading list")
+        } else {
+            self.data.names.insert(u.clone(), title(t));
+            self.data.reading.insert(0, u);
+            self.flash("Saved to reading list")
+        }
+    }
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from == to || to >= self.tabs.len() || from >= self.tabs.len() {
+            return;
+        }
+        let id = self.tabs[self.active].id;
+        let t = self.tabs.remove(from);
+        self.tabs.insert(to, t);
+        self.active = self.tabs.iter().position(|t| t.id == id).unwrap();
+        self.dirty = true;
+        self.scroll_to = true;
+    }
+    pub fn pin(&mut self, i: usize) {
+        if self.tabs[i].private || self.tabs[i].url.is_empty() {
+            self.flash("Open a regular page to pin it");
+            return;
+        }
+        let n = self.tabs.iter().filter(|t| t.pinned).count();
+        let dest = if self.tabs[i].pinned {
+            n.saturating_sub(1)
+        } else {
+            n
+        };
+        self.tabs[i].pinned = !self.tabs[i].pinned;
+        self.move_tab(i, dest);
+        self.dirty = true;
+    }
+    pub fn mute(&mut self, i: usize) {
+        let t = &mut self.tabs[i];
+        if let Some(v) = &t.view {
+            if !platform::mute(v, !t.muted) {
+                self.flash("Audio controls unavailable");
+                return;
+            }
+        }
+        t.muted = !t.muted;
+    }
+    pub fn edit_link(&mut self, i: Option<usize>) {
+        self.panel(Panel::Shortcut);
+        self.index = i;
+        let link = i.and_then(|n| self.data.shortcuts.as_ref()?.get(n));
+        self.name = link.map(|l| l.name.clone()).unwrap_or_default();
+        self.scratch = link.map(|l| l.url.clone()).unwrap_or_default();
+    }
+    pub fn suggestions(&self) -> Vec<String> {
+        if self.tabs[self.active].private
+            || self.data.no_suggestions
+            || self.address.trim().is_empty()
+        {
+            return vec![];
+        }
+        let q = self.address.to_lowercase();
+        let mut out = vec![];
+        for u in self.data.bookmarks.iter().chain(&self.data.history) {
+            if !out.contains(u)
+                && (u.to_lowercase().contains(&q)
+                    || self
+                        .data
+                        .names
+                        .get(u)
+                        .is_some_and(|s| s.to_lowercase().contains(&q)))
+            {
+                out.push(u.clone());
+                if out.len() >= 5 {
+                    break;
+                }
+            }
+        }
+        out
+    }
+}
