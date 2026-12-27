@@ -4,6 +4,7 @@ const HEIGHT: f32 = 47.;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Switch(u64),
+    Group(usize),
     Open(String),
     Panel(Panel),
     Action(&'static str, bool),
@@ -50,9 +51,21 @@ fn relevant(name: &str, url: &str, words: &[&str]) -> bool {
     let url = url.to_lowercase();
     words.iter().all(|w| name.contains(w) || url.contains(w))
 }
-fn commands() -> [(&'static str, &'static str, &'static str, Target); 16] {
+fn commands() -> [(&'static str, &'static str, &'static str, Target); 18] {
     [
         ("New tab", "Ctrl+T", "plus", Target::Action("T", false)),
+        (
+            "Toggle split view",
+            "Ctrl+Shift+E",
+            "columns-2",
+            Target::Action("E", true),
+        ),
+        (
+            "Tab groups",
+            "Save and reopen a set of tabs",
+            "layers",
+            Target::Panel(Panel::Groups),
+        ),
         (
             "New private tab",
             "Ctrl+Shift+N",
@@ -175,6 +188,22 @@ impl Browser {
                 }
             }
         }
+        if quick && !private && !only_actions && !q.is_empty() {
+            for (i, g) in self.data.groups.iter().enumerate() {
+                if relevant(&g.name, "", &words) {
+                    results.push(Match {
+                        target: Target::Group(i),
+                        name: g.name.clone(),
+                        detail: format!("{} saved • Open group", g.pages.len()),
+                        kind: "Tab group",
+                        icon: "layers",
+                    });
+                    if results.len() == LIMIT {
+                        return results;
+                    }
+                }
+            }
+        }
         if !only_actions && !self.data.no_suggestions && !private && !q.is_empty() {
             for (list, kind) in [
                 (&self.data.bookmarks, "Bookmark"),
@@ -208,6 +237,12 @@ impl Browser {
         }
         if only_actions || quick {
             for (name, detail, icon, target) in commands() {
+                if target == Target::Action("E", true)
+                    && self.pair.is_none()
+                    && self.split_candidate(self.active).is_none()
+                {
+                    continue;
+                }
                 if self.closed.is_empty() && target == Target::Action("T", true) {
                     continue;
                 }
@@ -249,6 +284,7 @@ impl Browser {
                 }
             }
             Target::Open(url) => self.go(&url),
+            Target::Group(i) => self.open_group(i),
             Target::Panel(p) => self.panel(p),
             Target::Action(key, shift) => self.command(c, key, shift),
         }

@@ -98,6 +98,7 @@ impl Browser {
             s.text_styles.insert(TextStyle::Button, bold(13.));
         });
         self.keys(c);
+        self.second_view = None;
         let mut page = Rect::NOTHING;
         if self.fullscreen && c.input(|i| i.pointer.hover_pos().is_some_and(|p| p.y < 4.)) {
             self.reveal_until = Some(Instant::now() + Duration::from_secs(2));
@@ -208,6 +209,9 @@ impl Browser {
                 };
                 let mut body = ui.new_child(UiBuilder::new().max_rect(r).id_salt("body"));
                 body.set_clip_rect(r);
+                if let Some(selected) = self.split_layout(&mut body, r) {
+                    r = selected
+                }
                 let tab = &self.tabs[self.active];
                 if tab.url.is_empty() {
                     self.home(&mut body, r)

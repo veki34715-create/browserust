@@ -67,6 +67,11 @@ pub struct Link {
     pub name: String,
     pub url: String,
 }
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct TabGroup {
+    pub name: String,
+    pub pages: Vec<Link>,
+}
 pub fn defaults() -> Vec<Link> {
     [
         ("YouTube", "https://www.youtube.com/"),
@@ -85,6 +90,7 @@ pub fn defaults() -> Vec<Link> {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub groups: Vec<TabGroup>,
     pub bookmarks: Vec<String>,
     pub history: Vec<String>,
     pub session: Vec<String>,
@@ -135,6 +141,13 @@ impl Profile {
         let shortcuts = self.shortcuts.get_or_insert_with(defaults);
         shortcuts.retain(|v| allowed(&v.url));
         self.dim = self.dim.min(70);
+        for group in &mut self.groups {
+            let mut seen = std::collections::HashSet::new();
+            group
+                .pages
+                .retain(|l| allowed(&l.url) && seen.insert(l.url.clone()));
+        }
+        self.groups.retain(|g| !g.pages.is_empty());
         for list in [
             &mut self.bookmarks,
             &mut self.history,

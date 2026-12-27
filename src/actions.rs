@@ -29,7 +29,7 @@ pub fn is_command(key: &str, shift: bool) -> bool {
             | "7"
             | "8"
             | "9"
-    ) || (shift && matches!(key, "B" | "A" | "O" | "I"))
+    ) || (shift && matches!(key, "B" | "A" | "O" | "I" | "E"))
 }
 pub fn shortcut_url(raw: &str) -> Option<String> {
     let s = raw.trim();
@@ -64,8 +64,10 @@ impl Browser {
         } else if matches!(
             self.panel,
             Panel::Menu | Panel::Settings | Panel::Privacy | Panel::Customize
-        ) || matches!(next, Panel::Edit | Panel::TabTools | Panel::Clear)
-        {
+        ) || matches!(
+            next,
+            Panel::Edit | Panel::TabTools | Panel::Clear | Panel::Groups
+        ) {
             if self.panel_stack.last().copied() != Some(self.panel) {
                 self.panel_stack.push(self.panel)
             }
@@ -86,6 +88,8 @@ impl Browser {
         self.home_highlight = None;
         self.engine_picker = false;
         self.panel = p;
+        self.focus_page = p == Panel::Web && !self.tabs[self.active].url.is_empty();
+        self.groups = Default::default();
         self.home_focus = false;
         self.focus = false;
         self.pending_close = None;
@@ -126,6 +130,7 @@ impl Browser {
                     self.panel(Panel::Web);
                 }
                 self.focus = true;
+                self.focus_page = false;
                 self.home_focus = false;
                 self.engine_picker = false;
                 self.quick_search = key == "K";
@@ -144,6 +149,7 @@ impl Browser {
                 }
             }
             "Settings" => self.panel(Panel::Settings),
+            "E" if shift => self.toggle_split(i),
             "D" => self.bookmark(),
             "O" if shift => self.panel(Panel::Bookmarks),
             "B" if shift => {
@@ -244,7 +250,9 @@ impl Browser {
         });
         for (key, shift) in keys {
             if key == "Escape" {
-                if self.engine_picker {
+                if self.panel == Panel::Groups && self.groups.cancel_edit() {
+                    c.request_repaint();
+                } else if self.engine_picker {
                     self.engine_picker = false
                 } else if self.editing || self.suggest {
                     self.dismiss_search();
@@ -279,7 +287,7 @@ impl Browser {
                 serde_json::to_string(q).unwrap(),
                 back
             );
-            let id = self.tabs[self.active].id;
+            let id = self.tabs[self.active].generation;
             let tx = self.tx.clone();
             let _ = v.evaluate_script_with_callback(&expr, move |s| {
                 let _ = tx.send((id, Event::Found(s != "false")));

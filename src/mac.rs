@@ -22,6 +22,7 @@ const ITEMS: &[(&str, &str, &str, bool, &str)] = &[
     ("View", "Focus Address Bar", "l", false, "L"),
     ("View", "Quick Switch", "k", false, "K"),
     ("View", "Find on Page", "f", false, "F"),
+    ("View", "Split View", "e", true, "E"),
     ("View", "Search Tabs", "a", true, "A"),
     ("View", "Show or Hide Bookmarks Bar", "b", true, "B"),
     ("View", "Zoom In", "=", false, "Plus"),

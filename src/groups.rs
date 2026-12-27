@@ -1,0 +1,407 @@
+//! Named snapshots of regular tabs. Only the chosen tab loads on restore.
+use super::*;
+use panels::{field, hint, primary, section};
+use std::collections::HashSet;
+
+#[derive(Default)]
+pub struct GroupsUi {
+    expanded: Option<usize>,
+    removing: bool,
+    editing: bool,
+    name: String,
+    pages: Vec<(bool, profile::Link)>,
+    focus: bool,
+}
+impl GroupsUi {
+    pub fn cancel_edit(&mut self) -> bool {
+        if self.editing || self.removing {
+            *self = Default::default();
+            true
+        } else {
+            false
+        }
+    }
+}
+impl Browser {
+    fn regular_pages(&self) -> Vec<profile::Link> {
+        let mut urls = HashSet::new();
+        self.tabs
+            .iter()
+            .filter(|tab| !tab.private && !tab.url.is_empty() && urls.insert(&tab.url))
+            .map(|tab| profile::Link {
+                name: title(tab),
+                url: tab.url.clone(),
+            })
+            .collect()
+    }
+    pub fn edit_group(&mut self, index: Option<usize>) {
+        let g = index.and_then(|i| self.data.groups.get(i));
+        let mut pages = g.map(|v| v.pages.clone()).unwrap_or_default();
+        let original = pages.len();
+        let open = self.regular_pages();
+        if g.is_some() {
+            let saved: HashSet<_> = pages.iter().map(|l| l.url.clone()).collect();
+            pages.extend(open.into_iter().filter(|l| !saved.contains(&l.url)));
+        } else {
+            pages = open;
+        }
+        self.groups = GroupsUi {
+            expanded: index,
+            editing: true,
+            name: g.map(|v| v.name.clone()).unwrap_or_default(),
+            pages: pages
+                .into_iter()
+                .enumerate()
+                .map(|(i, l)| (g.is_none() || i < original, l))
+                .collect(),
+            focus: true,
+            ..Default::default()
+        };
+    }
+    pub fn save_group(&mut self) -> bool {
+        let name: String = self.groups.name.trim().chars().take(60).collect();
+        if name.is_empty() {
+            self.flash("Name your tab group");
+            self.groups.focus = true;
+            return false;
+        }
+        let existing = self.groups.expanded;
+        if self
+            .data
+            .groups
+            .iter()
+            .enumerate()
+            .any(|(i, g)| Some(i) != existing && g.name.to_lowercase() == name.to_lowercase())
+        {
+            self.flash("That group name is in use");
+            return false;
+        }
+        let pages: Vec<_> = self
+            .groups
+            .pages
+            .iter()
+            .filter(|(on, l)| *on && allowed(&l.url))
+            .map(|(_, l)| l.clone())
+            .collect();
+        if pages.is_empty() {
+            self.flash("Choose at least one page");
+            return false;
+        }
+        let group = TabGroup { name, pages };
+        let index = match existing {
+            Some(i) if i < self.data.groups.len() => {
+                self.data.groups[i] = group;
+                i
+            }
+            _ => {
+                self.data.groups.insert(0, group);
+                0
+            }
+        };
+        self.groups = GroupsUi {
+            expanded: Some(index),
+            ..Default::default()
+        };
+        self.dirty = true;
+        self.flash("Tab group saved");
+        true
+    }
+    pub fn open_group(&mut self, i: usize) {
+        let Some(g) = self.data.groups.get(i) else {
+            return;
+        };
+        let pages = g.pages.clone();
+        let private = self.tabs[self.active].private;
+        let mut first = None;
+        let mut created = 0;
+        for link in pages {
+            if !allowed(&link.url) {
+                continue;
+            }
+            let n = if let Some(idx) = self
+                .tabs
+                .iter()
+                .position(|tab| tab.private == private && tab.url == link.url)
+            {
+                idx
+            } else {
+                self.background(link.url);
+                let idx = self.tabs.len() - 1;
+                self.tabs[idx].title = link.name;
+                created += 1;
+                idx
+            };
+            first.get_or_insert(n);
+        }
+        if let Some(idx) = first {
+            self.select(idx);
+            self.flash(&match created {
+                0 => "All pages already open".into(),
+                1 => "Opened 1 new tab".into(),
+                n => format!("Opened {n} new tabs"),
+            })
+        }
+    }
+    fn group_editor(&mut self, ui: &mut Ui) {
+        let t = self.theme();
+        section(
+            ui,
+            if self.groups.expanded.is_some() {
+                "Edit group"
+            } else {
+                "Save open tabs"
+            },
+        );
+        let h = field(ui, &mut self.groups.name, "Group name");
+        if self.groups.focus {
+            h.request_focus();
+            self.groups.focus = false
+        }
+        let enter = h.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let count = self.groups.pages.iter().filter(|(on, _)| *on).count();
+        let save = ui
+            .horizontal(|ui| {
+                let save = primary(ui, "Save group", t.accent);
+                if ui.button("Cancel").clicked() {
+                    self.groups = GroupsUi::default();
+                    return false;
+                }
+                hint(ui, &format!("{count} selected"));
+                save || enter
+            })
+            .inner;
+        if save && self.save_group() {
+            return;
+        }
+        ui.add_space(6.);
+        hint(ui, "Choose the pages to keep. Private tabs are excluded.");
+        ui.separator();
+        for (on, link) in &mut self.groups.pages {
+            let (r, h) = ui.allocate_exact_size(vec2(ui.available_width(), 43.), Sense::click());
+            let h = h.on_hover_cursor(CursorIcon::PointingHand);
+            if h.clicked() {
+                *on = !*on;
+            }
+            if h.hovered() || h.has_focus() {
+                ui.painter().rect_filled(r, 9., t.hover);
+            }
+            let pos = r.left_center() + vec2(16., 0.);
+            self.art.mark(ui.painter(), &link.url, pos, 18., t.fg);
+            left(
+                ui.painter(),
+                pos + vec2(20., -9.),
+                &link.name,
+                bold(13.),
+                t.fg,
+                r.width() - 71.,
+            );
+            left(
+                ui.painter(),
+                pos + vec2(20., 9.),
+                &host(&link.url),
+                FontId::proportional(12.),
+                t.dim,
+                r.width() - 71.,
+            );
+            let check = r.right_center() - vec2(15., 0.);
+            ui.painter().rect_filled(
+                center(check, 18., 18.),
+                6.,
+                if *on { t.accent } else { t.field },
+            );
+            if *on {
+                self.art
+                    .icon(ui.painter(), "check", check, 15., rgb(0x171820));
+            }
+            h.on_hover_text(&link.url);
+        }
+    }
+    pub fn group_list(&mut self, ui: &mut Ui) {
+        if self.groups.editing {
+            self.group_editor(ui);
+            return;
+        }
+        let t = self.theme();
+        let can_create = self
+            .tabs
+            .iter()
+            .any(|tab| !tab.private && !tab.url.is_empty());
+        if can_create && primary(ui, "Save open tabs", t.accent) {
+            self.edit_group(None);
+            return;
+        }
+        if self.data.groups.is_empty() {
+            ui.add_space(34.);
+            ui.vertical_centered(|ui|{
+                let (r,_)=ui.allocate_exact_size(vec2(54.,54.),Sense::hover());
+                ui.painter().circle_filled(r.center(),27.,t.field);
+                self.art.icon(ui.painter(),"layers",r.center(),24.,if self.data.light{t.fg}else{t.accent});
+                ui.add_space(8.);
+                ui.label(RichText::new("Come back to a set of tabs").font(bold(15.)));
+                hint(ui,"Open a few regular pages, then save them as a group. Only the first page loads when you reopen it.");
+            });
+            return;
+        }
+        if self.tabs[self.active].private {
+            hint(ui, "Groups open in private tabs here.");
+        } else {
+            hint(
+                ui,
+                "Open a group to continue. Pages already open are reused.",
+            );
+        }
+        ui.add_space(6.);
+        for i in 0..self.data.groups.len() {
+            let g = &self.data.groups[i];
+            let open = self.groups.expanded == Some(i);
+            let (r, h) = ui.allocate_exact_size(vec2(ui.available_width(), 62.), Sense::click());
+            let h = h.on_hover_cursor(CursorIcon::PointingHand);
+            ui.painter().rect_filled(
+                r,
+                11.,
+                if open || h.hovered() || h.has_focus() {
+                    t.hover
+                } else {
+                    t.field
+                },
+            );
+            let a = r.left_center();
+            self.art.icon(
+                ui.painter(),
+                if open {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                a + vec2(17., 0.),
+                16.,
+                t.dim,
+            );
+            left(
+                ui.painter(),
+                a + vec2(35., -11.),
+                &g.name,
+                bold(14.),
+                t.fg,
+                r.width() - 91.,
+            );
+            let mut dx = 43.;
+            for link in g.pages.iter().take(4) {
+                self.art
+                    .mark(ui.painter(), &link.url, a + vec2(dx, 11.), 15., t.fg);
+                dx += 21.;
+            }
+            let n = g.pages.len();
+            left(
+                ui.painter(),
+                a + vec2(dx, 11.),
+                &format!("{n} {}", if n == 1 { "page" } else { "pages" }),
+                FontId::proportional(12.),
+                t.dim,
+                r.width() - dx - 42.,
+            );
+            if self
+                .art
+                .button(
+                    ui,
+                    center(r.right_center() - vec2(23., 0.), 32., 32.),
+                    "arrow-up-right",
+                    "Open group",
+                    20.,
+                    t.fg,
+                )
+                .clicked()
+            {
+                self.open_group(i);
+                return;
+            }
+            if h.clicked() {
+                self.groups.expanded = (!open).then_some(i);
+                self.groups.removing = false;
+            }
+            if !open {
+                continue;
+            }
+            if self.groups.removing {
+                hint(ui, "Delete this group? Open tabs stay where they are.");
+                let delete = ui
+                    .horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            self.groups.removing = false;
+                        }
+                        primary(ui, "Delete group", t.accent)
+                    })
+                    .inner;
+                if delete {
+                    self.data.groups.remove(i);
+                    self.groups = GroupsUi::default();
+                    self.dirty = true;
+                    self.flash("Group deleted");
+                    return;
+                }
+            } else {
+                let action = ui
+                    .horizontal(|ui| {
+                        if primary(ui, "Open all", t.accent) {
+                            1
+                        } else if ui.button("Edit").clicked() {
+                            2
+                        } else if ui.button("Delete").clicked() {
+                            3
+                        } else {
+                            0
+                        }
+                    })
+                    .inner;
+                match action {
+                    1 => {
+                        self.open_group(i);
+                        return;
+                    }
+                    2 => {
+                        self.edit_group(Some(i));
+                        return;
+                    }
+                    3 => {
+                        self.groups.removing = true;
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            for link in &g.pages {
+                let (r, h) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 33.), Sense::click());
+                let h = h.on_hover_cursor(CursorIcon::PointingHand);
+                if h.hovered() || h.has_focus() {
+                    ui.painter().rect_filled(r, 8., t.hover);
+                }
+                self.art.mark(
+                    ui.painter(),
+                    &link.url,
+                    r.left_center() + vec2(18., 0.),
+                    17.,
+                    t.fg,
+                );
+                left(
+                    ui.painter(),
+                    r.left_center() + vec2(36., 0.),
+                    &link.name,
+                    FontId::proportional(13.),
+                    t.fg,
+                    r.width() - 45.,
+                );
+                if h.clicked() {
+                    self.open(link.url.clone(), self.tabs[self.active].private);
+                    return;
+                }
+                if h.middle_clicked() {
+                    self.background(link.url.clone());
+                    return;
+                }
+                h.on_hover_text(&link.url);
+            }
+            ui.add_space(6.);
+        }
+    }
+}

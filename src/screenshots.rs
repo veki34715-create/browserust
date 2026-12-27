@@ -13,6 +13,8 @@ const VIEWS: &[(&str, f32, f32)] = &[
     ("compact-private", 740., 480.),
     ("plain", 1060., 750.),
     ("library", 1300., 830.),
+    ("groups", 1260., 790.),
+    ("privacy", 1160., 735.),
     ("settings", 1130., 735.),
     ("menu", 1210., 755.),
     ("quick", 1200., 760.),
@@ -35,6 +37,12 @@ const VIEWS: &[(&str, f32, f32)] = &[
 pub struct Capture {
     index: usize,
     step: usize,
+    measuring: bool,
+    started: Option<Instant>,
+    origin: Option<smoke::Smoke>,
+}
+pub fn resources() -> bool {
+    std::env::args().any(|a| a == "--resource-check")
 }
 pub fn enabled() -> bool {
     std::env::args().any(|a| a == "--screenshots")
@@ -71,6 +79,19 @@ impl Browser {
             }
             "customize" | "compact-custom" => self.panel(Panel::Customize),
             "private" | "compact-private" => self.open(String::new(), true),
+            "groups" => {
+                let pages = defaults();
+                self.data.groups.push(TabGroup {
+                    name: "Research".into(),
+                    pages: vec![pages[1].clone(), pages[4].clone()],
+                });
+                self.data.groups.push(TabGroup {
+                    name: "Weekend".into(),
+                    pages: vec![pages[0].clone(), pages[3].clone(), pages[2].clone()],
+                });
+                self.panel(Panel::Groups);
+            }
+            "privacy" => self.panel(Panel::Privacy),
             "library" => {
                 load_library(self);
                 self.data.bar = true;
@@ -167,6 +188,65 @@ impl Browser {
             self.capture.index += 1;
             self.capture.step = 0;
         }
+        c.request_repaint()
+    }
+}
+
+// Keep each workload steady for twelve seconds so a separate process can
+// sample the app and its engine children without adding a timer to the UI.
+impl Browser {
+    pub fn resource_step(&mut self, c: &Context) {
+        if !self.capture.measuring {
+            self.capture.measuring = true;
+            self.capture.origin = Some(smoke::Smoke::start());
+        }
+        let phases = [
+            "Start page",
+            "One local page",
+            "One local page and 20 sleeping tabs",
+            "Two loaded pages",
+            "Start page after unloading",
+        ];
+        let step = self.capture.step;
+        if step >= phases.len() {
+            c.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        if self.capture.started.is_none() {
+            if (1..=3).contains(&step) {
+                let t = &self.tabs[self.active];
+                if t.busy || t.view.is_none() || t.title != "Browserust Start" {
+                    c.request_repaint_after(Duration::from_millis(100));
+                    return;
+                }
+            }
+            println!("{}", phases[step]);
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            self.capture.started = Some(Instant::now());
+        }
+        let duration = Duration::from_secs(12);
+        let elapsed = self.capture.started.unwrap().elapsed();
+        if elapsed < duration {
+            c.request_repaint_after(duration - elapsed);
+            return;
+        }
+        let origin = self.capture.origin.as_ref().unwrap().start_url();
+        match step {
+            0 => self.go(&origin),
+            1 => {
+                for i in 0..20 {
+                    self.background(format!("{origin}?inactive={i}"))
+                }
+            }
+            2 => self.open(origin, false),
+            3 => {
+                self.open(String::new(), false);
+                self.sleep_others();
+            }
+            _ => {}
+        }
+        self.capture.started = None;
+        self.capture.step += 1;
         c.request_repaint()
     }
 }

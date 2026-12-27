@@ -4,13 +4,24 @@ pub fn attach(view: &WebView, send: impl Fn(Event) + 'static) {
     #[cfg(windows)]
     {
         use webview2_com::{
-            AcceleratorKeyPressedEventHandler, Microsoft::Web::WebView2::Win32::*,
+            AcceleratorKeyPressedEventHandler, FocusChangedEventHandler,
+            HistoryChangedEventHandler, Microsoft::Web::WebView2::Win32::*,
             SourceChangedEventHandler,
         };
         use windows::Win32::UI::Input::KeyboardAndMouse::*;
         use wry::WebViewExtWindows;
         let send = std::rc::Rc::new(send);
         let source = send.clone();
+        let focused = send.clone();
+        let focus_change = FocusChangedEventHandler::create(Box::new(move |_, _| {
+            focused(Event::Focused);
+            Ok(())
+        }));
+        let history = send.clone();
+        let history_change = HistoryChangedEventHandler::create(Box::new(move |_, _| {
+            history(Event::Location);
+            Ok(())
+        }));
         let change = SourceChangedEventHandler::create(Box::new(move |_, _| {
             source(Event::Location);
             Ok(())
@@ -57,7 +68,11 @@ pub fn attach(view: &WebView, send: impl Fn(Event) + 'static) {
             let _ = view
                 .controller()
                 .add_AcceleratorKeyPressed(&key, &mut token);
+            let _ = view.controller().add_GotFocus(&focus_change, &mut token);
             let _ = view.webview().add_SourceChanged(&change, &mut token);
+            let _ = view
+                .webview()
+                .add_HistoryChanged(&history_change, &mut token);
         }
     }
     #[cfg(target_os = "linux")]
@@ -68,23 +83,35 @@ pub fn attach(view: &WebView, send: impl Fn(Event) + 'static) {
         let send = std::rc::Rc::new(send);
         let source = send.clone();
         v.connect_notify_local(Some("uri"), move |_, _| source(Event::Location));
+        let focus = send.clone();
+        v.connect_focus_in_event(move |_, _| {
+            focus(Event::Focused);
+            gtk::glib::Propagation::Proceed
+        });
         v.connect_key_press_event(move |_, event| {
             let state = event.state();
             let shift = state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
             let ctrl = state.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+            let alt = state.contains(gtk::gdk::ModifierType::MOD1_MASK);
             let name = event
                 .keyval()
                 .name()
                 .map(|s| s.to_string())
                 .unwrap_or_default();
             let k = match name.as_str() {
+                "Left" if alt => "Back".into(),
+                "Right" if alt => "Forward".into(),
                 "Tab" | "ISO_Left_Tab" => "Tab".into(),
                 "plus" | "equal" => "Plus".into(),
                 "minus" => "Minus".into(),
                 "F5" => "R".into(),
                 _ => name.to_uppercase(),
             };
-            if (ctrl || matches!(name.as_str(), "F5" | "F11" | "F12")) && is_command(&k, shift) {
+            if ((ctrl && !alt)
+                || matches!(k.as_str(), "Back" | "Forward")
+                || matches!(name.as_str(), "F5" | "F11" | "F12"))
+                && is_command(&k, shift)
+            {
                 send(Event::Command(k, shift));
                 gtk::glib::Propagation::Stop
             } else {

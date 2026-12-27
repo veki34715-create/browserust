@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod actions;
 mod art;
+mod groups;
 mod home;
 #[cfg(test)]
 mod interaction;
@@ -14,6 +15,7 @@ mod scenes;
 mod screenshots;
 mod search;
 mod smoke;
+mod split;
 mod tabs;
 mod ui;
 use actions::is_command;
@@ -31,6 +33,8 @@ use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder}
 #[derive(Default)]
 struct Tab {
     id: u64,
+    generation: u64,
+    bounds: Option<(i32, i32, u32, u32)>,
     url: String,
     title: String,
     private: bool,
@@ -55,6 +59,7 @@ impl Tab {
     }
     fn sleep(&mut self) {
         self.view = None;
+        self.bounds = None;
         self.visible = false;
         self.busy = false;
         self.can_back = false;
@@ -69,6 +74,8 @@ enum Event {
     Popup(String),
     Download(String),
     Location,
+    #[cfg(not(target_os = "macos"))]
+    Focused,
     Command(String, bool),
     Found(bool),
 }
@@ -81,6 +88,7 @@ enum ClearTarget {
 enum Panel {
     Web,
     Bookmarks,
+    Groups,
     History,
     Settings,
     Downloads,
@@ -98,6 +106,7 @@ enum Panel {
 }
 struct Browser {
     tabs: Vec<Tab>,
+    groups: groups::GroupsUi,
     active: usize,
     next: u64,
     closed: Vec<String>,
@@ -143,11 +152,17 @@ struct Browser {
     capture: screenshots::Capture,
     editing: bool,
     dirty: bool,
+    save_after: Option<Instant>,
+    focus_page: bool,
+    window_title: String,
+    #[cfg(target_os = "linux")]
+    gtk_idle: u8,
     notice: String,
     downloads: Vec<String>,
     unread_download: bool,
     logo: TextureHandle,
-    bounds: Option<(u64, i32, i32, u32, u32)>,
+    pair: Option<split::Pair>,
+    second_view: Option<(u64, Rect)>,
     #[cfg(target_os = "macos")]
     menu: Option<mac::AppMenu>,
     smoke: Option<smoke::Smoke>,
@@ -181,6 +196,7 @@ impl Browser {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let mut b = Self {
             tabs: vec![],
+            groups: Default::default(),
             next: 0,
             active: 0,
             closed: vec![],
@@ -225,11 +241,17 @@ impl Browser {
             capture: Default::default(),
             editing: false,
             dirty: false,
+            save_after: None,
+            focus_page: false,
+            window_title: String::new(),
+            #[cfg(target_os = "linux")]
+            gtk_idle: 0,
             notice,
             downloads: vec![],
             unread_download: false,
             logo,
-            bounds: None,
+            pair: None,
+            second_view: None,
             #[cfg(target_os = "macos")]
             menu: None,
             smoke: smoke.then(smoke::Smoke::start),
@@ -277,8 +299,11 @@ impl Browser {
         self.select(self.tabs.len() - 1)
     }
     fn select(&mut self, i: usize) {
+        if self.pair.is_some_and(|p| !p.contains(self.tabs[i].id)) {
+            self.exit_split()
+        }
         if let Some(old) = self.tabs.get_mut(self.active) {
-            old.inactive = Some(Instant::now());
+            old.inactive = self.pair.is_none().then(Instant::now);
             if let Some(v) = &old.view {
                 let _ = v.focus_parent();
             }
@@ -290,6 +315,7 @@ impl Browser {
         self.home_highlight = None;
         self.panel_stack.clear();
         self.home_focus = self.tabs[i].url.is_empty();
+        self.focus_page = !self.home_focus;
         self.tabs[i].inactive = None;
         self.scroll_to = true;
         self.suggest = false;
@@ -309,12 +335,20 @@ impl Browser {
     }
     fn sleep_others(&mut self) {
         for (i, t) in self.tabs.iter_mut().enumerate() {
-            if i != self.active {
+            if i != self.active && !self.pair.is_some_and(|p| p.contains(t.id)) {
                 t.sleep()
             }
         }
     }
     fn close(&mut self, i: usize) {
+        let mut next = None;
+        if self.pair.is_some_and(|p| p.contains(self.tabs[i].id)) {
+            if i == self.active {
+                next = self.partner().map(|j| if j > i { j - 1 } else { j });
+            }
+            self.pair = None;
+            self.second_view = None;
+        }
         let t = self.tabs.remove(i);
         if !t.private && !t.url.is_empty() {
             self.closed.push(t.url);
@@ -325,7 +359,7 @@ impl Browser {
         if self.tabs.is_empty() {
             self.open(String::new(), false)
         } else if i == self.active {
-            self.select(i.min(self.tabs.len() - 1))
+            self.select(next.unwrap_or_else(|| i.min(self.tabs.len() - 1)))
         } else {
             if i < self.active {
                 self.active -= 1;
@@ -362,6 +396,8 @@ impl Browser {
         t.title.clear();
         t.failed = false;
         self.address = url;
+        self.focus_page = true;
+        self.panel_stack.clear();
         self.panel = Panel::Web;
         self.editing = false;
         self.focus = false;
@@ -372,13 +408,22 @@ impl Browser {
             let Some(i) = self
                 .tabs
                 .iter()
-                .position(|t| t.id == id && t.view.is_some())
+                .position(|t| t.generation == id && t.view.is_some())
             else {
                 continue;
             };
             let t = &mut self.tabs[i];
             match event {
+                #[cfg(not(target_os = "macos"))]
+                Event::Focused => {
+                    if t.visible && self.second_view.is_some() && self.smoke.is_none() {
+                        self.activate_pane(i);
+                    }
+                }
                 Event::Command(key, shift) => {
+                    if i != self.active && t.visible {
+                        self.activate_pane(i);
+                    }
                     if i == self.active {
                         self.command(ctx, &key, shift)
                     }
@@ -404,9 +449,17 @@ impl Browser {
                     }
                 }
                 Event::Title(s) => {
-                    t.title = s.chars().filter(|c| !c.is_control()).take(120).collect();
+                    t.title = s
+                        .chars()
+                        .filter(|c| {
+                            !c.is_control()
+                                && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                        })
+                        .take(120)
+                        .collect();
                     if !t.private
                         && !t.title.is_empty()
+                        && self.data.names.get(&t.url) != Some(&t.title)
                         && (self.data.history.contains(&t.url)
                             || self.data.bookmarks.contains(&t.url))
                     {
@@ -450,6 +503,40 @@ impl Browser {
         self.exercise(ctx);
     }
     fn display(&mut self, frame: &eframe::Frame, ctx: &Context, r: Rect) {
+        let show = r.is_positive();
+        let other = self.partner().and_then(|i| {
+            self.second_view
+                .filter(|(id, _)| *id == self.tabs[i].id)
+                .map(|(_, rect)| (i, rect))
+        });
+        for (i, t) in self.tabs.iter_mut().enumerate() {
+            if (!show || (i != self.active && other.is_none_or(|(j, _)| i != j))) && t.visible {
+                if let Some(v) = &t.view {
+                    let _ = v.set_visible(false);
+                    platform::low_memory(v, true);
+                }
+                t.visible = false;
+            }
+        }
+        let active = &self.tabs[self.active];
+        let caption = if active.private {
+            "Private tab".to_owned()
+        } else {
+            title(active)
+        };
+        if self.window_title != caption {
+            ctx.send_viewport_cmd(ViewportCommand::Title(format!("{caption} — Browserust")));
+            self.window_title = caption;
+        }
+        if !show {
+            return;
+        }
+        if let Some((i, area)) = other {
+            self.display_at(frame, ctx, i, area)
+        }
+        self.display_at(frame, ctx, self.active, r);
+    }
+    fn display_at(&mut self, frame: &eframe::Frame, ctx: &Context, index: usize, r: Rect) {
         let scale = ctx.pixels_per_point();
         let x = (r.left() * scale).round() as i32;
         let y = (r.top() * scale).round() as i32;
@@ -459,24 +546,14 @@ impl Browser {
             position: wry::dpi::PhysicalPosition::new(x, y).into(),
             size: wry::dpi::PhysicalSize::new(w, h).into(),
         };
-        let show = w > 0 && h > 0;
-        for (i, t) in self.tabs.iter_mut().enumerate() {
-            if (i != self.active || !show) && t.visible {
-                if let Some(v) = &t.view {
-                    let _ = v.set_visible(false);
-                    platform::low_memory(v, true);
-                }
-                t.visible = false;
-            }
-        }
-        let t = &mut self.tabs[self.active];
-        if !show || t.url.is_empty() || t.failed {
+        let t = &mut self.tabs[index];
+        if w == 0 || h == 0 || t.url.is_empty() || t.failed {
             return;
         }
         if t.view.is_none() {
             self.next += 1;
-            t.id = self.next;
-            let id = t.id;
+            t.generation = self.next;
+            let id = t.generation;
             let send = || {
                 let tx = self.tx.clone();
                 let ctx = ctx.clone();
@@ -498,6 +575,9 @@ impl Browser {
                 .with_incognito(t.private)
                 .with_general_autofill_enabled(self.data.autofill && !t.private)
                 .with_devtools(true)
+                .with_focused(
+                    index == self.active && self.smoke.is_none() && ctx.input(|i| i.focused),
+                )
                 .with_back_forward_navigation_gestures(true)
                 .with_bounds(rect)
                 .with_url(&t.url)
@@ -564,15 +644,41 @@ impl Browser {
             }
         }
         let v = t.view.as_ref().unwrap();
-        let key = (t.id, x, y, w, h);
-        if self.bounds != Some(key) {
+        let key = (x, y, w, h);
+        if t.bounds != Some(key) {
             let _ = v.set_bounds(rect);
-            self.bounds = Some(key)
+            t.bounds = Some(key)
         }
         if !t.visible {
             platform::low_memory(v, false);
             let _ = v.set_visible(true);
             t.visible = true;
+        }
+        if self.active == index
+            && self.focus_page
+            && !self.editing
+            && !self.suggest
+            && self.find.is_none()
+            && self.panel == Panel::Web
+        {
+            self.focus_page = false;
+            if self.smoke.is_none() && ctx.input(|i| i.focused) {
+                let _ = v.focus();
+            }
+        }
+    }
+    fn persist_changes(&mut self, ctx: &Context) {
+        if self.dirty && self.path.is_some() {
+            // Batch profile writes during navigation, title changes and slider drags.
+            let now = Instant::now();
+            let due = *self
+                .save_after
+                .get_or_insert(now + Duration::from_millis(300));
+            if now >= due {
+                self.save_profile()
+            } else {
+                ctx.request_repaint_after(due - now)
+            }
         }
     }
     fn save_profile(&mut self) {
@@ -580,6 +686,7 @@ impl Browser {
             return;
         }
         self.dirty = false;
+        self.save_after = None;
         self.data.pins = self
             .tabs
             .iter()
@@ -619,14 +726,29 @@ impl eframe::App for Browser {
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         #[cfg(target_os = "linux")]
         {
+            let mut work = false;
             for _ in 0..64 {
                 if !gtk::events_pending() {
                     break;
                 }
                 gtk::main_iteration_do(false);
+                work = true;
             }
             if self.tabs.iter().any(|t| t.view.is_some()) {
-                ctx.request_repaint_after(Duration::from_millis(32));
+                self.gtk_idle = if work {
+                    0
+                } else {
+                    self.gtk_idle.saturating_add(1)
+                };
+                // Keep the child window responsive, then back off for idle or hidden pages.
+                let ms = if self.gtk_idle < 4 {
+                    16
+                } else if !self.tabs[self.active].visible {
+                    180
+                } else {
+                    42
+                };
+                ctx.request_repaint_after(Duration::from_millis(ms));
             }
         }
         #[cfg(feature = "screenshots")]
@@ -637,6 +759,7 @@ impl eframe::App for Browser {
         }
         #[cfg(target_os = "macos")]
         {
+            self.sync_pane(ctx);
             if self.menu.is_none() {
                 self.menu = mac::AppMenu::install(ctx)
             }
@@ -645,6 +768,10 @@ impl eframe::App for Browser {
             }
         }
         self.events(ctx);
+        #[cfg(feature = "screenshots")]
+        if screenshots::resources() {
+            self.resource_step(ctx)
+        }
         if self.data.idle_minutes > 0 {
             let limit = Duration::from_secs(self.data.idle_minutes as u64 * 60);
             for t in &mut self.tabs {
@@ -662,7 +789,10 @@ impl eframe::App for Browser {
         }
         let rect = self.draw(ctx);
         self.display(frame, ctx, rect);
-        self.save_profile();
+        self.persist_changes(ctx);
+    }
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.save_profile()
     }
 }
 fn icon() -> IconData {
@@ -683,7 +813,7 @@ fn main() -> eframe::Result {
     }
     let smoke = std::env::args().any(|a| a == "--smoke-test");
     #[cfg(feature = "screenshots")]
-    let preview = screenshots::enabled();
+    let preview = screenshots::enabled() || screenshots::resources();
     #[cfg(not(feature = "screenshots"))]
     let preview = false;
     let tmp = (smoke || preview || std::env::args().any(|a| a == "--temporary-profile"))

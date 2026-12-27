@@ -1,13 +1,13 @@
 use super::*;
 use actions::shortcut_url;
-fn section(ui: &mut Ui, s: &str) {
+pub(super) fn section(ui: &mut Ui, s: &str) {
     ui.add_space(7.);
     ui.label(RichText::new(s).font(bold(15.)));
 }
-fn hint(ui: &mut Ui, message: &str) {
+pub(super) fn hint(ui: &mut Ui, message: &str) {
     ui.label(RichText::new(message).size(12.5).weak());
 }
-fn field(ui: &mut Ui, s: &mut String, hint: &str) -> Response {
+pub(super) fn field(ui: &mut Ui, s: &mut String, hint: &str) -> Response {
     ui.add(
         TextEdit::singleline(s)
             .hint_text(hint)
@@ -15,7 +15,7 @@ fn field(ui: &mut Ui, s: &mut String, hint: &str) -> Response {
             .margin(Margin::symmetric(10, 8)),
     )
 }
-fn primary(ui: &mut Ui, s: &str, color: Color32) -> bool {
+pub(super) fn primary(ui: &mut Ui, s: &str, color: Color32) -> bool {
     ui.add(
         Button::new(RichText::new(s).font(bold(14.)).color(rgb(0x171820)))
             .fill(color)
@@ -75,6 +75,7 @@ impl Browser {
         let (glyph, title) = match self.panel {
             Panel::Menu => ("compass", "Browserust"),
             Panel::Bookmarks => ("star", "Bookmarks"),
+            Panel::Groups => ("layers", "Tab groups"),
             Panel::History => ("history", "History"),
             Panel::Reading => ("book-open", "Reading list"),
             Panel::Downloads => ("download", "Downloads"),
@@ -153,6 +154,7 @@ impl Browser {
                 ui.set_width(ui.available_width());
                 match self.panel {
                     Panel::Menu => self.menu(ui),
+                    Panel::Groups => self.group_list(ui),
                     Panel::Tabs => {
                         if self.query_field(ui) {
                             let q = self.query.to_lowercase();
@@ -163,6 +165,15 @@ impl Browser {
                                 self.select(i);
                                 return;
                             }
+                        }
+                        if self.row(
+                            ui,
+                            "layers",
+                            "Tab groups",
+                            &self.data.groups.len().to_string(),
+                        ) {
+                            self.panel(Panel::Groups);
+                            return;
                         }
                         if !self.closed.is_empty()
                             && self.row(ui, "clock-arrow-up", "Reopen tab", "Ctrl+Shift+T")
@@ -276,6 +287,7 @@ impl Browser {
         }
         ui.separator();
         for (glyph, name, key, p) in [
+            ("layers", "Tab groups", "", Panel::Groups),
             ("star", "Bookmarks", "Ctrl+Shift+O", Panel::Bookmarks),
             ("history", "History", "Ctrl+H", Panel::History),
             ("download", "Downloads", "Ctrl+J", Panel::Downloads),
@@ -314,6 +326,21 @@ impl Browser {
                     self.panel(Panel::Web);
                     self.command(&c, cmd, false)
                 }
+            }
+            if (self.pair.is_some() || self.split_candidate(self.active).is_some())
+                && self.row(
+                    ui,
+                    "columns-2",
+                    if self.pair.is_some() {
+                        "Exit split view"
+                    } else {
+                        "Split view"
+                    },
+                    "Ctrl+Shift+E",
+                )
+            {
+                self.toggle_split(self.active);
+                return;
             }
             if self.row(ui, "pin", "Tab options", "") {
                 self.menu_tab = self.active;
@@ -387,6 +414,23 @@ impl Browser {
             return;
         }
         if !url.is_empty() {
+            if (self.pair.is_some() || self.split_candidate(i).is_some())
+                && self.row(
+                    ui,
+                    "columns-2",
+                    if self.pair.is_some() {
+                        "Exit split view"
+                    } else if i != self.active {
+                        "Split with current tab"
+                    } else {
+                        "Split with adjacent tab"
+                    },
+                    "",
+                )
+            {
+                self.toggle_split(i);
+                return;
+            }
             if !private && self.row(ui, "pin", if pinned { "Unpin tab" } else { "Pin tab" }, "") {
                 self.pin(i);
                 self.panel(Panel::Web);
@@ -407,7 +451,10 @@ impl Browser {
                 self.flash("Address copied")
             }
         }
-        if i != self.active && self.row(ui, "moon", "Unload this tab", "") {
+        if i != self.active
+            && Some(i) != self.partner()
+            && self.row(ui, "moon", "Unload this tab", "")
+        {
             self.tabs[i].sleep();
             self.panel(Panel::Web)
         }
@@ -627,7 +674,9 @@ impl Browser {
             .tabs
             .iter()
             .enumerate()
-            .filter(|(i, tab)| *i != self.active && tab.view.is_some())
+            .filter(|(i, tab)| {
+                *i != self.active && Some(*i) != self.partner() && tab.view.is_some()
+            })
             .count();
         hint(
             ui,

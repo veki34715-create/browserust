@@ -165,8 +165,33 @@ impl Browser {
                 self.reopen();
             }
             7 if ready("Restored", "wake") => {
+                self.toggle_split(0);
+            }
+            8 if self
+                .tabs
+                .iter()
+                .all(|t| t.visible && !t.busy && t.view.is_some())
+                && self.tabs.len() == 2 =>
+            {
+                let mut bounds = self
+                    .tabs
+                    .iter()
+                    .filter_map(|tab| tab.bounds)
+                    .collect::<Vec<_>>();
+                bounds.sort_by_key(|r| r.0);
+                if bounds.len() != 2
+                    || bounds[0].0 + bounds[0].2 as i32 >= bounds[1].0
+                    || bounds[0].3 == 0
+                    || bounds[1].3 == 0
+                {
+                    finish(34);
+                    return;
+                }
+                self.exit_split()
+            }
+            9 if self.tabs.iter().filter(|t| t.visible).count() == 1 => {
                 println!(
-                    "Browserust engine, navigation, storage isolation, unload and restore checks passed."
+                    "Browserust engine, navigation, storage isolation, split view, unload and restore checks passed."
                 );
                 finish(0);
                 return;

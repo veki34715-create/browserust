@@ -645,6 +645,18 @@ impl Browser {
                 17.,
                 WHITE,
             );
+            if !self.data.groups.is_empty() && !self.data.clean_home && r.width() > 350. {
+                let d = b.translate(vec2(-46., 0.));
+                let groups = ui
+                    .interact(d, ui.id().with("groups"), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Open tab groups");
+                glass(&p, d, 18, groups.hovered());
+                self.art.icon(&p, "layers", d.center(), 17., WHITE);
+                if groups.clicked() {
+                    self.panel(Panel::Groups)
+                }
+            }
             if focus.clicked() {
                 self.data.clean_home = !self.data.clean_home;
                 self.dirty = true;

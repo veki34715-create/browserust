@@ -210,3 +210,174 @@ fn narrow_tab_strip_preserves_selection() {
     assert_eq!(s.b.active, 26);
     assert!(s.b.strip_offset > 0)
 }
+
+#[test]
+fn groups_keep_only_selected_regular_tabs_and_reuse_loaded_pages() {
+    let mut s = Shell::new();
+    s.b.go("https://docs.example/");
+    s.b.open("https://bugs.example/".into(), false);
+    s.b.open("https://private.example/".into(), true);
+    s.b.open("https://docs.example/".into(), false);
+    s.press(Key::K, CMD);
+    s.type_text("tab groups");
+    s.press(Key::Enter, NONE);
+    assert_eq!(s.b.panel, Panel::Groups);
+    s.click(1008., 165.);
+    s.type_text("Project Alpha");
+    s.press(Key::Enter, NONE);
+    assert_eq!(s.b.data.groups.len(), 1);
+    let g = &s.b.data.groups[0];
+    assert_eq!(g.name, "Project Alpha");
+    assert_eq!(g.pages.len(), 2);
+    assert_eq!(g.pages[0].url, "https://docs.example/");
+    assert_eq!(g.pages[1].url, "https://bugs.example/");
+    s.b.save_profile();
+    let disk = std::fs::read_to_string(s.b.root.join("profile.json")).unwrap();
+    assert!(!disk.contains("private.example"));
+    s.b.close(3);
+    s.b.close(2);
+    s.b.close(1);
+    s.b.open_group(0);
+    assert_eq!(s.b.tabs.len(), 2);
+    assert_eq!(s.b.active, 0);
+    assert_eq!(s.b.tabs[1].url, "https://bugs.example/");
+    assert!(s.b.tabs[1].view.is_none());
+    s.b.open_group(0);
+    assert_eq!(s.b.tabs.len(), 2);
+    s.b.open(String::new(), true);
+    assert!(s.b.search_results("Project Alpha", true).is_empty());
+    s.b.open_group(0);
+    assert!(s.b.tabs[s.b.active].private);
+    assert_eq!(s.b.tabs.len(), 5);
+}
+
+#[test]
+fn bookmarks_and_history_search_open_with_enter() {
+    let mut s = Shell::new();
+    s.b.data.visit("https://rust-lang.org/");
+    s.b.data.visit("https://wikipedia.org/");
+    s.press(Key::H, CMD);
+    s.type_text("rust");
+    s.press(Key::Enter, NONE);
+    assert_eq!(s.url(), "https://rust-lang.org/");
+    s.press(Key::D, CMD);
+    s.press(Key::T, CMD);
+    s.press(Key::O, CMD | Modifiers::SHIFT);
+    s.type_text("rust");
+    s.press(Key::Enter, NONE);
+    assert_eq!(s.url(), "https://rust-lang.org/");
+    s.press(Key::T, CMD);
+    s.press(Key::A, CMD | Modifiers::SHIFT);
+    s.type_text("rust");
+    s.press(Key::Enter, NONE);
+    assert_eq!(s.b.active, 0);
+}
+
+#[test]
+fn saves_and_restores_pins_active_page_and_preferences() {
+    let mut s = Shell::new();
+    s.b.data.restore = true;
+    s.b.data.vertical = true;
+    s.b.pick_scene(2);
+    s.b.go("book.example");
+    s.b.open("https://pin.example/".into(), false);
+    s.b.pin(1);
+    s.b.open("https://private.example/".into(), true);
+    s.b.open("https://active.example/".into(), false);
+    s.b.save_profile();
+    let restored = Browser::new(&Context::default(), s.b.root.clone(), false);
+    assert_eq!(restored.tabs.len(), 3);
+    assert_eq!(restored.tabs[0].url, "https://pin.example/");
+    assert!(restored.tabs[0].pinned);
+    assert_eq!(
+        restored.tabs[restored.active].url,
+        "https://active.example/"
+    );
+    assert!(restored.data.vertical);
+    assert_eq!(restored.scene_index(), 2);
+    assert!(restored.tabs.iter().all(|t| t.view.is_none()));
+}
+
+#[test]
+fn search_engine_picker_and_dismissal() {
+    let mut s = Shell::new();
+    s.click(920., 428.);
+    s.click(840., 529.);
+    assert_eq!(s.b.data.search, 1);
+    assert!(!s.b.engine_picker);
+    s.type_text("rust book");
+    s.press(Key::Enter, NONE);
+    assert_eq!(s.url(), "https://www.google.com/search?q=rust+book");
+    s.press(Key::K, CMD);
+    s.type_text("nothing here");
+    s.click(600., 292.);
+    assert!(!s.b.editing && !s.b.suggest);
+    assert_eq!(s.b.address, s.url());
+}
+
+#[test]
+fn unknown_commands_do_not_leave_the_browser() {
+    let mut s = Shell::new();
+    s.type_text("> no such command");
+    s.press(Key::Enter, NONE);
+    assert_eq!(s.url(), "");
+    s.press(Key::Escape, NONE);
+    s.press(Key::L, CMD);
+    s.type_text(" > invalid");
+    s.press(Key::Enter, NONE);
+    assert_eq!(s.url(), "");
+    s.press(Key::L, CMD);
+    s.type_text("> privacy");
+    s.press(Key::Enter, NONE);
+    assert_eq!(s.b.panel, Panel::Privacy);
+}
+
+#[test]
+fn middle_click_background_and_right_click_shortcut_edit() {
+    let mut s = Shell::new();
+    s.button(pos2(405., 521.), PointerButton::Middle);
+    assert_eq!(s.b.tabs[1].url, "https://www.youtube.com/");
+    assert_eq!(s.b.active, 0);
+    s.button(pos2(499., 521.), PointerButton::Secondary);
+    assert_eq!(s.b.panel, Panel::Shortcut);
+    assert_eq!(s.b.scratch, "https://github.com/");
+    s.press(Key::Escape, NONE);
+    assert_eq!(s.b.panel, Panel::Web);
+}
+
+#[test]
+fn split_view_follows_tabs_through_focus_reorder_and_close() {
+    let mut s = Shell::new();
+    s.b.go("https://a.example/");
+    s.b.open("https://b.example/".into(), false);
+    s.press(Key::E, CMD | Modifiers::SHIFT);
+    assert_eq!(s.b.partner(), Some(0));
+    let right = s.b.second_view.unwrap().1;
+    assert!(right.left() > 640. && right.top() > 100.);
+    s.click(900., 99.);
+    assert_eq!(s.url(), "https://a.example/");
+    assert_eq!(s.b.address, s.url());
+    assert_eq!(s.b.partner(), Some(1));
+    s.b.move_tab(1, 0);
+    s.settle();
+    assert_eq!(s.b.partner(), Some(0));
+    assert_eq!(s.url(), "https://a.example/");
+    s.press(Key::W, CMD);
+    assert_eq!(s.url(), "https://b.example/");
+    assert!(s.b.pair.is_none());
+    assert!(s.b.second_view.is_none());
+}
+#[test]
+fn split_only_pairs_pages_in_the_same_browsing_mode() {
+    let mut s = Shell::new();
+    s.b.go("https://docs.example/");
+    s.b.open("https://privacy.example/".into(), true);
+    s.b.toggle_split(0);
+    assert!(s.b.pair.is_none());
+    s.b.open("https://second.example/".into(), true);
+    s.b.toggle_split(1);
+    assert_eq!(s.b.partner(), Some(1));
+    s.b.select(0);
+    assert!(s.b.pair.is_none());
+    assert_eq!(s.url(), "https://docs.example/");
+}
