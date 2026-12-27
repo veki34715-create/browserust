@@ -123,7 +123,7 @@ pub fn mute(view: &WebView, on: bool) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        use webkit2gtk::prelude::*;
+        use webkit2gtk::WebViewExt;
         use wry::WebViewExtUnix;
         view.webview().set_is_muted(on);
         true
