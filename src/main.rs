@@ -4,6 +4,8 @@ mod art;
 mod home;
 #[cfg(test)]
 mod interaction;
+#[cfg(target_os = "macos")]
+mod mac;
 mod panels;
 mod platform;
 mod profile;
@@ -146,6 +148,8 @@ struct Browser {
     unread_download: bool,
     logo: TextureHandle,
     bounds: Option<(u64, i32, i32, u32, u32)>,
+    #[cfg(target_os = "macos")]
+    menu: Option<mac::AppMenu>,
     smoke: Option<smoke::Smoke>,
 }
 impl Browser {
@@ -226,6 +230,8 @@ impl Browser {
             unread_download: false,
             logo,
             bounds: None,
+            #[cfg(target_os = "macos")]
+            menu: None,
             smoke: smoke.then(smoke::Smoke::start),
         };
         if smoke {
@@ -492,6 +498,7 @@ impl Browser {
                 .with_incognito(t.private)
                 .with_general_autofill_enabled(self.data.autofill && !t.private)
                 .with_devtools(true)
+                .with_back_forward_navigation_gestures(true)
                 .with_bounds(rect)
                 .with_url(&t.url)
                 .with_navigation_handler(|s| allowed(&s) || s == "about:blank")
@@ -627,6 +634,15 @@ impl eframe::App for Browser {
             self.screenshot_step(ctx);
             self.draw(ctx);
             return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if self.menu.is_none() {
+                self.menu = mac::AppMenu::install(ctx)
+            }
+            while let Some((key, shift)) = self.menu.as_ref().and_then(mac::AppMenu::take) {
+                self.command(ctx, key, shift)
+            }
         }
         self.events(ctx);
         if self.data.idle_minutes > 0 {

@@ -26,6 +26,8 @@ fn primary(ui: &mut Ui, s: &str, color: Color32) -> bool {
 impl Browser {
     pub(super) fn row(&self, ui: &mut Ui, icon: &str, name: &str, tail: &str) -> bool {
         let t = self.theme();
+        let label = key_labels(tail);
+        let tail = label.as_ref();
         let (r, h) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::click());
         let h = h.on_hover_cursor(CursorIcon::PointingHand);
         let p = ui.painter();

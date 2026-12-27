@@ -143,6 +143,7 @@ impl Browser {
                     let _ = v.focus_parent();
                 }
             }
+            "Settings" => self.panel(Panel::Settings),
             "D" => self.bookmark(),
             "O" if shift => self.panel(Panel::Bookmarks),
             "B" if shift => {
@@ -221,6 +222,7 @@ impl Browser {
                     {
                         let k = match key {
                             Key::Escape => Some("Escape"),
+                            Key::Comma if modifiers.command => Some("Settings"),
                             Key::F5 => Some("R"),
                             Key::F11 => Some("F11"),
                             Key::F12 => Some("F12"),

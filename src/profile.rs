@@ -30,11 +30,22 @@ pub fn resolve(raw: &str, engine: usize) -> Option<String> {
     let local = host.split(':').next() == Some("localhost")
         || host.starts_with("127.")
         || host.starts_with("[::1]");
-    if !explicit && (s.starts_with("//") || s.contains('@') && !s.contains(' ')) {
+    if !explicit && (s.starts_with("//") || host.contains('@') && !s.contains(' ')) {
         return None;
     }
+    let operator = [
+        "site:",
+        "filetype:",
+        "inurl:",
+        "intitle:",
+        "related:",
+        "define:",
+    ]
+    .iter()
+    .any(|op| s.starts_with(op));
     if explicit
-        || (!s.contains(char::is_whitespace)
+        || (!operator
+            && !s.contains(char::is_whitespace)
             && (local || host.contains('.') || host.starts_with('[')))
     {
         let candidate = if explicit {
@@ -44,7 +55,7 @@ pub fn resolve(raw: &str, engine: usize) -> Option<String> {
         };
         return allowed(&candidate).then(|| Url::parse(&candidate).unwrap().to_string());
     }
-    if Url::parse(s).is_ok() && !s.starts_with("site:") {
+    if Url::parse(s).is_ok() && !operator {
         return None;
     }
     let mut u = Url::parse(SEARCH.get(engine)?.1).ok()?;
@@ -315,6 +326,14 @@ mod tests {
     }
     #[test]
     fn search_contains_dot() {
+        assert_eq!(
+            resolve("site:rust-lang.org", 0).as_deref(),
+            Some("https://duckduckgo.com/?q=site%3Arust-lang.org")
+        );
+        assert_eq!(
+            resolve("youtube.com/@example", 0).as_deref(),
+            Some("https://youtube.com/@example")
+        );
         assert!(
             resolve("site:example.com rust", 1)
                 .unwrap()

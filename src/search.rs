@@ -222,7 +222,7 @@ impl Browser {
                 results.push(Match {
                     target,
                     name: name.into(),
-                    detail: detail.into(),
+                    detail: key_labels(detail).into_owned(),
                     kind: "Command",
                     icon,
                 });

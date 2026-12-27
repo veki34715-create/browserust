@@ -112,7 +112,15 @@ impl Browser {
                 self.data.restore = true;
                 self.go(&format!("{origin}/next"))
             }
-            1 if ready("Next", "next") && tab.can_back => self.command(c, "Back", false),
+            1 if ready("Next", "next") && tab.can_back => {
+                #[cfg(target_os = "macos")]
+                self.menu
+                    .as_ref()
+                    .expect("AppKit menu is available")
+                    .test_back();
+                #[cfg(not(target_os = "macos"))]
+                self.command(c, "Back", false);
+            }
             2 if ready("Start", "start") && tab.can_forward => self.command(c, "Forward", false),
             3 if ready("Next", "next") => {
                 self.pin(0);

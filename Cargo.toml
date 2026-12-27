@@ -38,3 +38,8 @@ codegen-units = 8
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSString","NSObject"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication","NSMenu","NSMenuItem","NSEvent"] }

@@ -1,5 +1,20 @@
 use super::*;
 use std::collections::HashMap;
+pub fn key_labels(label: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(target_os = "macos")
+        && (label.contains("Ctrl+") || label.contains("Alt+") || label.contains("F11"))
+    {
+        label
+            .replace("Ctrl+H", "Cmd+Shift+H")
+            .replace("Ctrl+", "Cmd+")
+            .replace("Alt+Left", "Cmd+[")
+            .replace("Alt+Right", "Cmd+]")
+            .replace("F11", "Ctrl+Cmd+F")
+            .into()
+    } else {
+        label.into()
+    }
+}
 pub const WHITE: Color32 = Color32::WHITE;
 pub fn rgb(n: u32) -> Color32 {
     Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
@@ -44,6 +59,52 @@ pub fn title(t: &Tab) -> String {
         }
     } else {
         t.title.clone()
+    }
+}
+fn brand(h: &str) -> Option<(&'static str, u32)> {
+    let h = h.trim_end_matches('.');
+    let brands = [
+        ("youtube.com", "youtube", 0xff1934),
+        ("youtu.be", "youtube", 0xff1934),
+        ("mail.google.com", "gmail", 0xff5448),
+        ("drive.google.com", "googledrive", 0x429c75),
+        ("maps.google.com", "googlemaps", 0x4285f4),
+        ("google.com", "google", 0x4285f4),
+        ("reddit.com", "reddit", 0xff5019),
+        ("spotify.com", "spotify", 0x1ed760),
+        ("github.com", "github", 0),
+        ("wikipedia.org", "wikipedia", 0),
+        ("x.com", "brand-x", 0),
+        ("duckduckgo.com", "duckduckgo", 0xff733e),
+        ("brave.com", "brave", 0xff7034),
+        ("cloudflare.com", "cloudflare", 0xf89827),
+        ("facebook.com", "facebook", 0x378dff),
+        ("twitch.tv", "twitch", 0xac73ff),
+        ("discord.com", "discord", 0x7881ff),
+        ("instagram.com", "instagram", 0xef5183),
+        ("netflix.com", "netflix", 0xe50914),
+        ("stackoverflow.com", "stackoverflow", 0xf48024),
+        ("pinterest.com", "pinterest", 0xe60023),
+        ("bsky.app", "bluesky", 0x2989ff),
+        ("mastodon.social", "mastodon", 0x968cff),
+    ];
+    brands
+        .into_iter()
+        .find(|(domain, _, _)| {
+            h == *domain || h.strip_suffix(domain).is_some_and(|s| s.ends_with('.'))
+        })
+        .map(|(_, key, color)| (key, color))
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn brand_matches_whole_domain() {
+        use super::brand;
+        assert_eq!(brand("en.wikipedia.org").unwrap().0, "wikipedia");
+        assert_eq!(brand("mail.google.com").unwrap().0, "gmail");
+        assert!(brand("github.example").is_none());
+        assert!(brand("notgithub.com").is_none());
+        assert!(brand("github.com.example.org").is_none());
     }
 }
 pub struct Art {
@@ -122,29 +183,35 @@ impl Art {
             );
         }
         self.icon(ui.painter(), name, area.center(), size, color);
-        r.on_hover_text(tip)
+        r.on_hover_text(key_labels(tip).as_ref())
     }
     pub fn mark(&self, p: &Painter, url: &str, at: Pos2, size: f32, fg: Color32) {
         let h = host(url);
-        let domain = h.split('.').rev().nth(1).unwrap_or_default();
-        let (key, color) = match domain {
-            "youtube" => ("youtube", 0xff1934),
-            "google" if h.starts_with("mail.") => ("gmail", 0xff5448),
-            "google" => ("google", 0x4285f4),
-            "reddit" => ("reddit", 0xff5019),
-            "spotify" => ("spotify", 0x1ed760),
-            "github" => ("github", 0),
-            "wikipedia" => ("wikipedia", 0),
-            "x" => ("brand-x", 0),
-            "duckduckgo" => ("duckduckgo", 0xff733e),
-            "brave" => ("brave", 0xff7034),
-            "cloudflare" => ("cloudflare", 0xf89827),
-            "facebook" => ("facebook", 0x378dff),
-            "twitch" => ("twitch", 0xac73ff),
-            "discord" => ("discord", 0x7881ff),
-            "instagram" => ("instagram", 0xef5183),
-            "netflix" => ("netflix", 0xe50914),
-            _ => ("globe", 0),
+        let Some((key, color)) = brand(&h) else {
+            // Derive a stable monogram without making a favicon request or
+            // sending the host to an external logo service.
+            if let Some(first) = h.chars().find(char::is_ascii_alphanumeric) {
+                let palette = [0xffae80, 0x93c5fc, 0x8cddc7, 0xf5bd74, 0xc3b5ff, 0xfbabc1];
+                let idx = h
+                    .bytes()
+                    .fold(0usize, |n, c| n.wrapping_mul(31).wrapping_add(c as usize))
+                    % palette.len();
+                p.rect_filled(
+                    center(at, size, size),
+                    (size * 0.32) as u8,
+                    rgb(palette[idx]),
+                );
+                text(
+                    p,
+                    at,
+                    &first.to_ascii_uppercase().to_string(),
+                    bold((size * 0.65).max(10.)),
+                    rgb(0x171820),
+                );
+            } else {
+                self.icon(p, "globe", at, size, fg);
+            }
+            return;
         };
         if matches!(key, "youtube" | "reddit" | "spotify") {
             p.circle_filled(
