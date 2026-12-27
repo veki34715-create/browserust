@@ -6,6 +6,9 @@ edition = "2024"
 description = "Local-first desktop browser"
 repository = "https://github.com/veki34715-create/browserust"
 
+[features]
+screenshots = []
+
 [dependencies]
 eframe = { version = "0.33", default-features = false, features = ["glow","default_fonts","x11"] }
 wry = { version = "0.58.2", features = ["devtools"] }

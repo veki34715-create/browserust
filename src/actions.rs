@@ -2,7 +2,8 @@ use super::*;
 pub fn is_command(key: &str, shift: bool) -> bool {
     matches!(
         key,
-        "T" | "W"
+        "T" | "N"
+            | "W"
             | "R"
             | "L"
             | "D"
@@ -28,7 +29,7 @@ pub fn is_command(key: &str, shift: bool) -> bool {
             | "7"
             | "8"
             | "9"
-    ) || (shift && matches!(key, "B" | "N" | "A" | "O" | "I"))
+    ) || (shift && matches!(key, "B" | "A" | "O" | "I"))
 }
 pub fn shortcut_url(raw: &str) -> Option<String> {
     let s = raw.trim();
@@ -47,23 +48,66 @@ impl Browser {
         self.toast = Some((s.to_string(), Instant::now()));
     }
     pub fn panel(&mut self, p: Panel) {
-        self.suggest = false;
-        self.suggestion = None;
-        self.panel =
+        let next =
             if p == self.panel && !matches!(p, Panel::Shortcut | Panel::Edit | Panel::TabTools) {
                 Panel::Web
             } else {
                 p
             };
+        if next == Panel::Web
+            || matches!(
+                self.panel,
+                Panel::Web | Panel::TabTools | Panel::Edit | Panel::Shortcut
+            )
+        {
+            self.panel_stack.clear();
+        } else if matches!(
+            self.panel,
+            Panel::Menu | Panel::Settings | Panel::Privacy | Panel::Customize
+        ) || matches!(next, Panel::Edit | Panel::TabTools | Panel::Clear)
+        {
+            if self.panel_stack.last().copied() != Some(self.panel) {
+                self.panel_stack.push(self.panel)
+            }
+            if self.panel_stack.len() > 6 {
+                self.panel_stack.remove(0);
+            }
+        } else {
+            self.panel_stack.clear()
+        }
+        self.show_panel(next)
+    }
+    pub fn back_panel(&mut self) {
+        let p = self.panel_stack.pop().unwrap_or(Panel::Web);
+        self.show_panel(p)
+    }
+    fn show_panel(&mut self, p: Panel) {
+        self.dismiss_search();
+        self.home_highlight = None;
+        self.engine_picker = false;
+        self.panel = p;
+        self.home_focus = false;
+        self.focus = false;
+        self.pending_close = None;
+        self.confirm_clear = None;
         self.filter.clear();
         self.query.clear();
         self.folder.clear();
         self.focus_query = matches!(
-            self.panel,
-            Panel::Tabs | Panel::History | Panel::Bookmarks | Panel::Reading
+            p,
+            Panel::Tabs
+                | Panel::Downloads
+                | Panel::History
+                | Panel::Bookmarks
+                | Panel::Reading
+                | Panel::Edit
+                | Panel::Shortcut
         );
         if p == Panel::Settings {
             self.scratch = self.data.home.clone()
+        }
+        if p == Panel::Downloads {
+            self.unread_download = false
         }
         if let Some(v) = &self.tabs[self.active].view {
             let _ = v.focus_parent();
@@ -75,10 +119,26 @@ impl Browser {
             "T" if shift => self.reopen(),
             "N" if shift => self.open(String::new(), true),
             "T" => self.open(String::new(), self.tabs[i].private),
+            "N" => self.open(String::new(), false),
             "W" => self.close(i),
             "L" | "K" => {
+                if self.panel != Panel::Web {
+                    self.panel(Panel::Web);
+                }
                 self.focus = true;
-                self.suggest = false;
+                self.home_focus = false;
+                self.engine_picker = false;
+                self.quick_search = key == "K";
+                self.home_highlight = None;
+                self.focus_query = false;
+                self.focus_find = false;
+                self.suggest = self.quick_search;
+                self.suggestion = None;
+                if self.quick_search {
+                    self.address.clear()
+                } else {
+                    self.address.clone_from(&self.tabs[self.active].url)
+                }
                 if let Some(v) = &self.tabs[i].view {
                     let _ = v.focus_parent();
                 }
@@ -120,7 +180,7 @@ impl Browser {
                     self.select(n)
                 }
             }
-            "Back" if self.panel != Panel::Web => self.panel(Panel::Web),
+            "Back" if self.panel != Panel::Web => self.back_panel(),
             "R" if self.tabs[i].view.is_none() => self.tabs[i].failed = false,
             _ => {
                 if let Some(v) = &self.tabs[i].view {
@@ -141,6 +201,9 @@ impl Browser {
                     }
                 }
             }
+        }
+        if self.fullscreen && key != "F11" {
+            self.reveal_until = Some(Instant::now() + Duration::from_secs(2))
         }
         c.request_repaint()
     }
@@ -179,14 +242,21 @@ impl Browser {
         });
         for (key, shift) in keys {
             if key == "Escape" {
-                if self.editing || self.suggest {
-                    self.address = self.tabs[self.active].url.clone();
-                    self.suggest = false;
-                    self.editing = false
+                if self.engine_picker {
+                    self.engine_picker = false
+                } else if self.editing || self.suggest {
+                    self.dismiss_search();
+                    c.memory_mut(|m| m.surrender_focus(Id::new("address")));
+                    self.home_focus = self.tabs[self.active].url.is_empty();
+                } else if self.home_highlight.is_some()
+                    || (!self.home_input.is_empty() && self.panel == Panel::Web)
+                {
+                    self.home_input.clear();
+                    self.home_highlight = None
                 } else if self.find.is_some() {
                     self.find = None
                 } else if self.panel != Panel::Web {
-                    self.panel(Panel::Web)
+                    self.back_panel()
                 } else if self.fullscreen {
                     self.command(c, "F11", false)
                 } else {
@@ -221,11 +291,11 @@ impl Browser {
         } else {
             (t.zoom + d).clamp(50, 300)
         };
-        if let Some(v) = &t.view {
-            if v.zoom(target as f64 / 100.).is_err() {
-                self.flash("Zoom unavailable");
-                return;
-            }
+        if let Some(v) = &t.view
+            && v.zoom(target as f64 / 100.).is_err()
+        {
+            self.flash("Zoom unavailable");
+            return;
         }
         t.zoom = target;
         self.flash(&format!("Zoom {target}%"))
@@ -233,6 +303,8 @@ impl Browser {
     pub fn reopen(&mut self) {
         if let Some(url) = self.closed.pop() {
             self.open(url, false)
+        } else {
+            self.flash("No recently closed tabs")
         }
     }
     pub fn bookmark(&mut self) {
@@ -243,8 +315,7 @@ impl Browser {
         }
         let url = t.url.clone();
         if self.data.bookmarks.contains(&url) {
-            self.data.bookmarks.retain(|v| v != &url);
-            self.data.folders.remove(&url);
+            self.data.remove_bookmark(&url);
             self.flash("Bookmark removed")
         } else {
             self.data.names.insert(url.clone(), title(t));
@@ -262,7 +333,7 @@ impl Browser {
         let u = t.url.clone();
         self.dirty = true;
         if self.data.reading.contains(&u) {
-            self.data.reading.retain(|v| v != &u);
+            self.data.remove_reading(&u);
             self.flash("Removed from reading list")
         } else {
             self.data.names.insert(u.clone(), title(t));
@@ -298,11 +369,11 @@ impl Browser {
     }
     pub fn mute(&mut self, i: usize) {
         let t = &mut self.tabs[i];
-        if let Some(v) = &t.view {
-            if !platform::mute(v, !t.muted) {
-                self.flash("Audio controls unavailable");
-                return;
-            }
+        if let Some(v) = &t.view
+            && !platform::mute(v, !t.muted)
+        {
+            self.flash("Audio controls unavailable");
+            return;
         }
         t.muted = !t.muted;
     }
@@ -312,31 +383,5 @@ impl Browser {
         let link = i.and_then(|n| self.data.shortcuts.as_ref()?.get(n));
         self.name = link.map(|l| l.name.clone()).unwrap_or_default();
         self.scratch = link.map(|l| l.url.clone()).unwrap_or_default();
-    }
-    pub fn suggestions(&self) -> Vec<String> {
-        if self.tabs[self.active].private
-            || self.data.no_suggestions
-            || self.address.trim().is_empty()
-        {
-            return vec![];
-        }
-        let q = self.address.to_lowercase();
-        let mut out = vec![];
-        for u in self.data.bookmarks.iter().chain(&self.data.history) {
-            if !out.contains(u)
-                && (u.to_lowercase().contains(&q)
-                    || self
-                        .data
-                        .names
-                        .get(u)
-                        .is_some_and(|s| s.to_lowercase().contains(&q)))
-            {
-                out.push(u.clone());
-                if out.len() >= 5 {
-                    break;
-                }
-            }
-        }
-        out
     }
 }

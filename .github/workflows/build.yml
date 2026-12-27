@@ -2,6 +2,7 @@ name: Desktop
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths-ignore: ['**.md','assets/preview.png']
 permissions:
   contents: read
@@ -19,6 +20,7 @@ jobs:
       - run: rustup update stable --no-self-update && rustup default stable
         shell: bash
       - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
       - run: cargo build --release --locked
       - run: cargo test --release --locked
       - if: runner.os != 'Windows'

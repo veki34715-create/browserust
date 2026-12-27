@@ -135,44 +135,23 @@ pub fn mute(view: &WebView, on: bool) -> bool {
     }
 }
 pub fn fonts(ctx: &Context) {
+    // Ship the same UI typeface on every OS. Egui's bundled faces remain symbol fallbacks.
     let mut defs = FontDefinitions::default();
-    let files = &[
-        (
-            "ui",
-            [
-                "C:/Windows/Fonts/segoeui.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                "/System/Library/Fonts/Supplemental/Arial.ttf",
-            ],
-        ),
-        (
-            "strong",
-            [
-                "C:/Windows/Fonts/seguisb.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-            ],
-        ),
-        (
-            "clock",
-            [
-                "C:/Windows/Fonts/segoeuil.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-ExtraLight.ttf",
-                "/System/Library/Fonts/HelveticaNeue.ttc",
-            ],
-        ),
+    let fallback = defs.families[&FontFamily::Proportional].clone();
+    let faces: [(&str, &'static [u8]); 3] = [
+        ("ui", include_bytes!("../assets/Manrope_500Medium.ttf")),
+        ("strong", include_bytes!("../assets/Manrope_700Bold.ttf")),
+        ("clock", include_bytes!("../assets/Manrope_400Regular.ttf")),
     ];
-    for (name, files) in files {
-        let mut list = defs.families[&FontFamily::Proportional].clone();
-        if let Some(bytes) = files.iter().find_map(|f| std::fs::read(f).ok()) {
-            defs.font_data
-                .insert(name.to_string(), FontData::from_owned(bytes).into());
-            list.insert(0, name.to_string())
-        }
-        let family = if *name == "ui" {
+    for (name, bytes) in faces {
+        let mut list = fallback.clone();
+        defs.font_data
+            .insert(name.to_string(), FontData::from_static(bytes).into());
+        list.insert(0, name.to_string());
+        let family = if name == "ui" {
             FontFamily::Proportional
         } else {
-            FontFamily::Name((*name).into())
+            FontFamily::Name(name.into())
         };
         defs.families.insert(family, list);
     }

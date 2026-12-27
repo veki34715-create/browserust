@@ -53,5 +53,11 @@ else
 PLIST
   codesign --force --sign - Browserust.app
   pkgbuild --component Browserust.app --install-location /Applications "dist/Browserust-1.1.0-macOS-$(uname -m).pkg"
-  "$app/MacOS/browserust" --smoke-test
+  if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+    sudo installer -pkg "dist/Browserust-1.1.0-macOS-$(uname -m).pkg" -target /
+    codesign --verify --strict /Applications/Browserust.app
+    /Applications/Browserust.app/Contents/MacOS/browserust --smoke-test
+  else
+    "$app/MacOS/browserust" --smoke-test
+  fi
 fi

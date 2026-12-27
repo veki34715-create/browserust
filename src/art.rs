@@ -50,8 +50,10 @@ pub struct Art {
     icons: TextureHandle,
     uv: HashMap<&'static str, Rect>,
     pub wall: Option<TextureHandle>,
+    pub thumbs: Vec<TextureHandle>,
+    pub scene_key: Option<usize>,
 }
-fn texture(c: &Context, bytes: &[u8]) -> Result<TextureHandle, String> {
+pub(super) fn texture(c: &Context, bytes: &[u8]) -> Result<TextureHandle, String> {
     let mut r = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
@@ -86,6 +88,8 @@ impl Art {
             icons,
             uv,
             wall: None,
+            thumbs: vec![],
+            scene_key: None,
         }
     }
     pub fn icon(&self, p: &Painter, name: &str, at: Pos2, size: f32, color: Color32) {
@@ -106,7 +110,7 @@ impl Art {
             .interact(area, ui.auto_id_with((name, tip)), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
         ui.skip_ahead_auto_ids(1);
-        if r.hovered() || r.is_pointer_button_down_on() {
+        if r.hovered() || r.has_focus() || r.is_pointer_button_down_on() {
             ui.painter().rect_filled(
                 area,
                 7.,
@@ -177,68 +181,48 @@ impl Browser {
         let light = self.data.light;
         let tint = |d, l| rgb(if light { l } else { d });
         Theme {
-            top: tint(0x121319, 0xe2e5eb),
-            bar: tint(0x22242c, 0xffffff),
-            field: tint(0x15161d, 0xf0f2f6),
+            top: tint(0x11151c, 0xe3e8ef),
+            bar: tint(0x212732, 0xffffff),
+            field: tint(0x121720, 0xf1f4f8),
             fg: tint(0xf1f2f6, 0x1b1f26),
-            dim: tint(0xb3b6c5, 0x576174),
-            line: tint(0x393b46, 0xdedfe5),
+            dim: tint(0xb6c1d3, 0x56637a),
+            line: tint(0x363e4b, 0xdce3ec),
             accent: rgb(ACCENTS[self.data.accent % ACCENTS.len()]),
-            hover: tint(0x323542, 0xe6eaf1),
+            hover: tint(0x303946, 0xe6ecf5),
         }
     }
-    pub fn wallpaper(&mut self, ui: &Ui, r: Rect) {
-        if self.data.plain {
-            return;
-        }
-        if self.art.wall.is_none() {
-            if self.data.custom_wall {
-                if let Ok(bytes) = std::fs::read(self.root.join("wallpaper")) {
-                    self.art.wall = texture(ui.ctx(), &bytes).ok();
-                }
-            }
-            if self.art.wall.is_none() {
-                self.art.wall = texture(ui.ctx(), include_bytes!("../assets/summit.png")).ok()
-            }
-        }
-        if let Some(wall) = &self.art.wall {
-            let size = wall.size_vec2();
-            let scale = (r.width() / size.x).max(r.height() / size.y);
-            let uv = Rect::from_center_size(pos2(0.5, 0.5), r.size() / (size * scale));
-            ui.painter().image(wall.id(), r, uv, WHITE);
-            ui.painter().rect_filled(
-                r,
-                0.,
-                Color32::from_black_alpha(if self.data.custom_wall { 92 } else { 26 }),
-            );
-        }
+}
+pub fn toggle(ui: &mut Ui, t: Theme, label: &str, value: &mut bool) -> bool {
+    let (a, h) = ui.allocate_exact_size(vec2(ui.available_width(), 31.), Sense::click());
+    let h = h.on_hover_cursor(CursorIcon::PointingHand);
+    h.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, *value, label));
+    if h.has_focus() || h.hovered() {
+        ui.painter().rect_filled(a, 8., t.hover);
     }
-    pub fn choose_wall(&mut self, c: &Context) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Wallpaper", &["png", "jpg", "jpeg", "webp"])
-            .pick_file()
-        else {
-            return;
-        };
-        if std::fs::metadata(&path).map_or(true, |m| m.len() > 24 * 1024 * 1024) {
-            self.flash("Choose an image under 24 MB");
-            return;
-        }
-        let result = std::fs::read(path)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| {
-                let wall = texture(c, &bytes)?;
-                std::fs::write(self.root.join("wallpaper"), bytes).map_err(|e| e.to_string())?;
-                Ok(wall)
-            });
-        match result {
-            Ok(wall) => {
-                self.art.wall = Some(wall);
-                self.data.plain = false;
-                self.data.custom_wall = true;
-                self.dirty = true
-            }
-            Err(e) => self.flash(&e),
-        }
+    let at = a.right_center() - vec2(21., 0.);
+    if h.clicked() {
+        *value = !*value;
     }
+    let s = if *value {
+        t.accent
+    } else if h.hovered() {
+        t.dim
+    } else {
+        t.line
+    };
+    ui.painter().rect_filled(center(at, 34., 19.), 10., s);
+    ui.painter().circle_filled(
+        at + vec2(if *value { 7.5 } else { -7.5 }, 0.),
+        7.,
+        if *value { rgb(0x141923) } else { WHITE },
+    );
+    left(
+        ui.painter(),
+        a.left_center() + vec2(4., 0.),
+        label,
+        FontId::proportional(13.5),
+        t.fg,
+        a.width() - 45.,
+    );
+    h.clicked()
 }

@@ -89,7 +89,15 @@ pub struct Profile {
     pub selected: usize,
     pub bar: bool,
     pub vertical: bool,
+    pub scene: usize,
     pub plain: bool,
+    pub dim: u8,
+    pub clean_home: bool,
+    pub show_more_tools: bool,
+    pub disable_motion: bool,
+    pub hide_labels: bool,
+    pub rotate_scenes: bool,
+    pub aliases: std::collections::BTreeMap<String, String>,
     pub twelve: bool,
     pub hide_clock: bool,
     pub hide_links: bool,
@@ -113,9 +121,9 @@ impl Profile {
         if !(50..=250).contains(&self.zoom) {
             self.zoom = 100
         }
-        self.shortcuts
-            .get_or_insert_with(defaults)
-            .retain(|v| allowed(&v.url));
+        let shortcuts = self.shortcuts.get_or_insert_with(defaults);
+        shortcuts.retain(|v| allowed(&v.url));
+        self.dim = self.dim.min(70);
         for list in [
             &mut self.bookmarks,
             &mut self.history,
@@ -125,15 +133,43 @@ impl Profile {
         ] {
             list.retain(|s| allowed(s))
         }
+        let saved: std::collections::HashSet<_> = self.bookmarks.iter().collect();
+        self.aliases.retain(|k, _| saved.contains(k));
+        self.folders.retain(|k, _| saved.contains(k));
+        self.names.retain(|k, _| {
+            saved.contains(k) || self.history.contains(k) || self.reading.contains(k)
+        });
         if !allowed(&self.home) {
             self.home.clear()
         }
     }
+    pub fn page_name<'a>(&'a self, url: &str) -> Option<&'a String> {
+        self.aliases.get(url).or_else(|| self.names.get(url))
+    }
+    pub fn remove_bookmark(&mut self, u: &str) {
+        self.bookmarks.retain(|x| x != u);
+        self.aliases.remove(u);
+        self.folders.remove(u);
+        self.forget_unused_title(u);
+    }
+    pub fn remove_reading(&mut self, u: &str) {
+        self.reading.retain(|x| x != u);
+        self.forget_unused_title(u);
+    }
+    pub fn forget_unused_title(&mut self, u: &str) {
+        if !self
+            .history
+            .iter()
+            .chain(&self.reading)
+            .chain(&self.bookmarks)
+            .any(|s| s == u)
+        {
+            self.names.remove(u);
+        }
+    }
     pub fn forget_url(&mut self, s: &str) {
         self.history.retain(|a| a != s);
-        if !self.bookmarks.iter().chain(&self.reading).any(|a| a == s) {
-            self.names.remove(s);
-        }
+        self.forget_unused_title(s);
     }
     pub fn clear_history(&mut self) {
         self.history.clear();
@@ -160,7 +196,7 @@ impl Profile {
                 .collect();
             self.bookmarks.push(url.into());
             if !name.is_empty() {
-                self.names.insert(url.into(), name);
+                self.aliases.insert(url.into(), name);
             }
             n += 1;
         }
@@ -180,7 +216,7 @@ impl Profile {
             out.push_str(&format!(
                 "<DT><A HREF=\"{}\">{}</A>\n",
                 esc(u),
-                esc(self.names.get(u).unwrap_or(u))
+                esc(self.page_name(u).unwrap_or(u))
             ))
         }
         out.push_str("</DL><p>\n");
@@ -267,7 +303,7 @@ mod tests {
         let mut other = Profile::default();
         assert_eq!(other.import(&p.export()), 1);
         assert_eq!(other.import(&p.export()), 0);
-        assert_eq!(p.names, other.names);
+        assert_eq!(p.aliases, other.aliases);
     }
     #[test]
     fn clear_titles() {

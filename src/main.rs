@@ -1,9 +1,18 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod actions;
 mod art;
+mod home;
+#[cfg(test)]
+mod interaction;
 mod panels;
 mod platform;
 mod profile;
+mod scenes;
+#[cfg(feature = "screenshots")]
+mod screenshots;
+mod search;
+mod smoke;
+mod tabs;
 mod ui;
 use actions::is_command;
 use art::*;
@@ -26,6 +35,9 @@ struct Tab {
     view: Option<WebView>,
     visible: bool,
     busy: bool,
+    can_back: bool,
+    can_forward: bool,
+    loading_since: Option<Instant>,
     zoom: i32,
     failed: bool,
     pinned: bool,
@@ -33,10 +45,19 @@ struct Tab {
     inactive: Option<Instant>,
 }
 impl Tab {
+    fn refresh_navigation(&mut self) {
+        if let Some(v) = &self.view {
+            self.can_back = v.can_go_back().unwrap_or(false);
+            self.can_forward = v.can_go_forward().unwrap_or(false);
+        }
+    }
     fn sleep(&mut self) {
         self.view = None;
         self.visible = false;
         self.busy = false;
+        self.can_back = false;
+        self.can_forward = false;
+        self.loading_since = None;
         self.failed = false;
     }
 }
@@ -49,7 +70,12 @@ enum Event {
     Command(String, bool),
     Found(bool),
 }
-#[derive(PartialEq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum ClearTarget {
+    History,
+    Sites,
+}
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum Panel {
     Web,
     Bookmarks,
@@ -75,7 +101,7 @@ struct Browser {
     closed: Vec<String>,
     data: Profile,
     path: Option<PathBuf>,
-    context: WebContext,
+    context: Option<WebContext>,
     tx: Sender<(u64, Event)>,
     rx: Receiver<(u64, Event)>,
     address: String,
@@ -100,16 +126,30 @@ struct Browser {
     menu_tab: usize,
     focus_query: bool,
     focus: bool,
+    home_focus: bool,
+    engine_picker: bool,
+    strip_offset: usize,
+    strip_width: i32,
+
+    panel_stack: Vec<Panel>,
+    quick_search: bool,
+    reveal_until: Option<Instant>,
+    home_highlight: Option<usize>,
+    confirm_clear: Option<ClearTarget>,
+    pending_close: Option<(usize, bool)>,
+    #[cfg(feature = "screenshots")]
+    capture: screenshots::Capture,
     editing: bool,
     dirty: bool,
     notice: String,
     downloads: Vec<String>,
+    unread_download: bool,
     logo: TextureHandle,
     bounds: Option<(u64, i32, i32, u32, u32)>,
-    smoke: Option<Instant>,
+    smoke: Option<smoke::Smoke>,
 }
 impl Browser {
-    fn new(cc: &eframe::CreationContext<'_>, root: PathBuf, smoke: bool) -> Self {
+    fn new(ctx: &Context, root: PathBuf, smoke: bool) -> Self {
         let file = root.join("profile.json");
         let (mut data, path, notice) =
             match std::fs::read(&file).and_then(|b| Ok(serde_json::from_slice::<Profile>(&b)?)) {
@@ -125,16 +165,16 @@ impl Browser {
             };
         data.normalize();
         let ext = cfg!(windows) && data.extensions;
-        platform::fonts(&cc.egui_ctx);
-        let art = Art::new(&cc.egui_ctx);
+        platform::fonts(ctx);
+        let art = Art::new(ctx);
         let (tx, rx) = channel();
         let icon = icon();
-        let logo = cc.egui_ctx.load_texture(
+        let logo = ctx.load_texture(
             "mark",
             ColorImage::from_rgba_unmultiplied([256, 256], &icon.rgba),
             Default::default(),
         );
-        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let mut b = Self {
             tabs: vec![],
             next: 0,
@@ -142,7 +182,7 @@ impl Browser {
             closed: vec![],
             data,
             path,
-            context: WebContext::new(Some(root.join(if ext { "web-extensions" } else { "web" }))),
+            context: None,
             tx,
             rx,
             address: String::new(),
@@ -167,16 +207,29 @@ impl Browser {
             menu_tab: 0,
             focus_query: false,
             focus: false,
+            home_focus: false,
+            engine_picker: false,
+            strip_offset: 0,
+            strip_width: 0,
+            panel_stack: vec![],
+            quick_search: false,
+            reveal_until: None,
+            home_highlight: None,
+            pending_close: None,
+            confirm_clear: None,
+            #[cfg(feature = "screenshots")]
+            capture: Default::default(),
             editing: false,
             dirty: false,
             notice,
             downloads: vec![],
+            unread_download: false,
             logo,
             bounds: None,
-            smoke: smoke.then(Instant::now),
+            smoke: smoke.then(smoke::Smoke::start),
         };
         if smoke {
-            b.open(smoke_url(), false)
+            b.open(b.smoke.as_ref().unwrap().start_url(), false)
         } else {
             for url in b.data.pins.clone().into_iter().take(50) {
                 b.open(url, false);
@@ -219,9 +272,18 @@ impl Browser {
     }
     fn select(&mut self, i: usize) {
         if let Some(old) = self.tabs.get_mut(self.active) {
-            old.inactive = Some(Instant::now())
+            old.inactive = Some(Instant::now());
+            if let Some(v) = &old.view {
+                let _ = v.focus_parent();
+            }
         }
         self.active = i;
+        self.pending_close = None;
+        self.quick_search = false;
+        self.engine_picker = false;
+        self.home_highlight = None;
+        self.panel_stack.clear();
+        self.home_focus = self.tabs[i].url.is_empty();
         self.tabs[i].inactive = None;
         self.scroll_to = true;
         self.suggest = false;
@@ -256,13 +318,24 @@ impl Browser {
         }
         if self.tabs.is_empty() {
             self.open(String::new(), false)
+        } else if i == self.active {
+            self.select(i.min(self.tabs.len() - 1))
         } else {
-            self.select((self.active - usize::from(i < self.active)).min(self.tabs.len() - 1))
+            if i < self.active {
+                self.active -= 1;
+            }
+            if self.panel == Panel::TabTools {
+                self.panel(Panel::Web);
+            }
+            self.dirty = true;
         }
     }
     fn go(&mut self, raw: &str) {
         self.suggest = false;
         self.suggestion = None;
+        self.quick_search = false;
+        self.home_highlight = None;
+        self.engine_picker = false;
         let Some(url) = resolve(raw, self.data.search) else {
             self.notice = "Enter an HTTP or HTTPS address or a search.".into();
             return;
@@ -271,13 +344,14 @@ impl Browser {
         self.home_input.clear();
         self.find = None;
         let t = &mut self.tabs[self.active];
-        if let Some(v) = &t.view {
-            if let Err(e) = v.load_url(&url) {
-                self.notice = e.to_string();
-                return;
-            }
+        if let Some(v) = &t.view
+            && let Err(e) = v.load_url(&url)
+        {
+            self.notice = e.to_string();
+            return;
         }
         t.busy = true;
+        t.loading_since = Some(Instant::now());
         t.url = url.clone();
         t.title.clear();
         t.failed = false;
@@ -309,22 +383,21 @@ impl Browser {
                     }
                 }
                 Event::Location => {
-                    if let Ok(url) = t.view.as_ref().unwrap().url() {
-                        if allowed(&url) && t.url != url {
-                            t.url = url.clone();
-                            if i == self.active && !self.editing {
-                                self.address = url
-                            }
-                            if !t.private {
-                                self.dirty = true;
-                            }
+                    t.refresh_navigation();
+                    if let Ok(url) = t.view.as_ref().unwrap().url()
+                        && allowed(&url)
+                        && t.url != url
+                    {
+                        t.url = url.clone();
+                        if i == self.active && !self.editing {
+                            self.address = url
+                        }
+                        if !t.private {
+                            self.dirty = true;
                         }
                     }
                 }
                 Event::Title(s) => {
-                    if self.smoke.is_some() && s == "Browserust-ready" {
-                        std::process::exit(0)
-                    }
                     t.title = s.chars().filter(|c| !c.is_control()).take(120).collect();
                     if !t.private
                         && !t.title.is_empty()
@@ -337,6 +410,8 @@ impl Browser {
                 }
                 Event::Page(s, done) => {
                     t.busy = !done;
+                    t.loading_since = (!done).then(Instant::now);
+                    t.refresh_navigation();
                     if allowed(&s) {
                         t.url = s.clone();
                         if i == self.active && !self.editing {
@@ -359,18 +434,14 @@ impl Browser {
                 }
                 Event::Download(s) => {
                     if !t.private {
+                        self.unread_download = self.panel != Panel::Downloads;
                         self.downloads.insert(0, s);
                         self.downloads.truncate(100)
                     }
                 }
             }
         }
-        if let Some(start) = self.smoke {
-            if start.elapsed() > Duration::from_secs(30) {
-                std::process::exit(2)
-            }
-            ctx.request_repaint_after(Duration::from_millis(100))
-        }
+        self.exercise(ctx);
     }
     fn display(&mut self, frame: &eframe::Frame, ctx: &Context, r: Rect) {
         let scale = ctx.pixels_per_point();
@@ -382,7 +453,7 @@ impl Browser {
             position: wry::dpi::PhysicalPosition::new(x, y).into(),
             size: wry::dpi::PhysicalSize::new(w, h).into(),
         };
-        let show = w > 0 && h > 0 && !self.suggest;
+        let show = w > 0 && h > 0;
         for (i, t) in self.tabs.iter_mut().enumerate() {
             if (i != self.active || !show) && t.visible {
                 if let Some(v) = &t.view {
@@ -410,7 +481,14 @@ impl Browser {
             };
             let (title, page, popup, download) = (send(), send(), send(), send());
             let controller = send();
-            let builder = WebViewBuilder::new_with_web_context(&mut self.context)
+            let context = self.context.get_or_insert_with(|| {
+                WebContext::new(Some(self.root.join(if self.ext {
+                    "web-extensions"
+                } else {
+                    "web"
+                })))
+            });
+            let builder = WebViewBuilder::new_with_web_context(context)
                 .with_incognito(t.private)
                 .with_general_autofill_enabled(self.data.autofill && !t.private)
                 .with_devtools(true)
@@ -464,6 +542,7 @@ impl Browser {
                     }
                     t.visible = true;
                     t.busy = true;
+                    t.loading_since = Some(Instant::now());
                     if t.zoom != 100 {
                         let _ = v.zoom(t.zoom as f64 / 100.);
                     }
@@ -513,14 +592,23 @@ impl Browser {
         } else {
             vec![]
         };
-        if let Some(p) = &self.path {
-            if let Err(e) = self.data.save(p) {
-                self.notice = format!("Profile save failed: {e}")
-            }
+        if let Some(p) = &self.path
+            && let Err(e) = self.data.save(p)
+        {
+            self.notice = format!("Profile save failed: {e}")
         }
     }
 }
 impl eframe::App for Browser {
+    #[cfg(feature = "screenshots")]
+    fn raw_input_hook(&mut self, _: &Context, input: &mut egui::RawInput) {
+        if screenshots::enabled() {
+            input.focused = true;
+            input
+                .events
+                .retain(|e| matches!(e, egui::Event::Screenshot { .. }));
+        }
+    }
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         #[cfg(target_os = "linux")]
         {
@@ -534,17 +622,24 @@ impl eframe::App for Browser {
                 ctx.request_repaint_after(Duration::from_millis(32));
             }
         }
+        #[cfg(feature = "screenshots")]
+        if screenshots::enabled() {
+            self.screenshot_step(ctx);
+            self.draw(ctx);
+            return;
+        }
         self.events(ctx);
         if self.data.idle_minutes > 0 {
             let limit = Duration::from_secs(self.data.idle_minutes as u64 * 60);
             for t in &mut self.tabs {
-                if let Some(last) = t.inactive {
-                    if t.view.is_some() && !t.pinned {
-                        if last.elapsed() >= limit {
-                            t.sleep()
-                        } else {
-                            ctx.request_repaint_after(limit.saturating_sub(last.elapsed()))
-                        }
+                if let Some(last) = t.inactive
+                    && t.view.is_some()
+                    && !t.pinned
+                {
+                    if last.elapsed() >= limit {
+                        t.sleep()
+                    } else {
+                        ctx.request_repaint_after(limit.saturating_sub(last.elapsed()))
                     }
                 }
             }
@@ -556,19 +651,6 @@ impl eframe::App for Browser {
 }
 fn icon() -> IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap()
-}
-fn smoke_url() -> String {
-    use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    std::thread::spawn(move || {
-        for mut stream in listener.incoming().flatten() {
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-            let _ = stream.read(&mut [0; 4096]);
-            let _=stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<title>Browserust-ready</title><p>Loaded</p>");
-        }
-    });
-    format!("http://{addr}/")
 }
 fn main() -> eframe::Result {
     #[cfg(target_os = "linux")]
@@ -584,7 +666,11 @@ fn main() -> eframe::Result {
         }));
     }
     let smoke = std::env::args().any(|a| a == "--smoke-test");
-    let tmp = (smoke || std::env::args().any(|a| a == "--temporary-profile"))
+    #[cfg(feature = "screenshots")]
+    let preview = screenshots::enabled();
+    #[cfg(not(feature = "screenshots"))]
+    let preview = false;
+    let tmp = (smoke || preview || std::env::args().any(|a| a == "--temporary-profile"))
         .then(|| tempfile::tempdir().unwrap());
     let root = tmp
         .as_ref()
@@ -599,6 +685,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_icon(icon())
+            .with_active(!preview && !smoke)
             .with_decorations(!cfg!(windows))
             .with_inner_size([1280., 820.])
             .with_min_inner_size([740., 480.]),
@@ -607,6 +694,14 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Browserust",
         options,
-        Box::new(move |cc| Ok(Box::new(Browser::new(cc, root, smoke)))),
-    )
+        Box::new(move |cc| Ok(Box::new(Browser::new(&cc.egui_ctx, root, smoke)))),
+    )?;
+    if smoke {
+        drop(tmp);
+        let code = smoke::exit_code();
+        if code != 0 {
+            std::process::exit(code)
+        }
+    }
+    Ok(())
 }

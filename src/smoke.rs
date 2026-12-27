@@ -1,0 +1,172 @@
+//! Offline installation check. The real browser engine drives this test using a
+//! disposable profile and a loopback-only origin with no third-party resources.
+use super::*;
+use std::io::{BufRead, BufReader, Write};
+use std::sync::atomic::{AtomicU8, Ordering};
+
+static RESULT: AtomicU8 = AtomicU8::new(1);
+
+pub fn exit_code() -> i32 {
+    RESULT.load(Ordering::SeqCst).into()
+}
+
+pub struct Smoke {
+    started: Instant,
+    step: u8,
+    origin: String,
+}
+
+fn serve(mut stream: std::net::TcpStream) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut request = BufReader::new(&stream);
+    let mut first = String::new();
+    request.read_line(&mut first)?;
+    let path = first.split_whitespace().nth(1).unwrap_or("/");
+    let mut line = String::new();
+    let mut has_cookie = false;
+    for _ in 0..64 {
+        line.clear();
+        if request.read_line(&mut line)? == 0 || line.trim().is_empty() {
+            break;
+        }
+        if line.to_ascii_lowercase().starts_with("cookie:") && line.contains("test_regular=yes") {
+            has_cookie = true;
+        }
+    }
+    let title = match path {
+        "/start" => "Start",
+        "/next" if has_cookie => "Next",
+        "/private" if !has_cookie => "Isolated",
+        "/wake" if has_cookie => "Restored",
+        _ => "Other",
+    };
+    let cookie = if path == "/start" {
+        "Set-Cookie: test_regular=yes; Path=/; Max-Age=180; SameSite=Lax\r\n"
+    } else {
+        ""
+    };
+    let body = format!(
+        "<!doctype html><meta charset=utf-8><title>Browserust {title}</title><h1>{title}</h1><a href='/next'>Continue</a>"
+    );
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n{cookie}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+impl Smoke {
+    pub fn start() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let _ = serve(stream);
+            }
+        });
+        Self {
+            started: Instant::now(),
+            step: 0,
+            origin,
+        }
+    }
+    pub fn start_url(&self) -> String {
+        format!("{}/start", self.origin)
+    }
+}
+impl Browser {
+    pub fn exercise(&mut self, c: &Context) {
+        let Some(test) = self.smoke.as_ref() else {
+            return;
+        };
+        let step = test.step;
+        if exit_code() != 1 {
+            return;
+        }
+        let origin = test.origin.clone();
+        let tab = &self.tabs[self.active];
+        let ready = |name: &str, path: &str| {
+            !tab.busy
+                && tab.view.is_some()
+                && tab.title == format!("Browserust {name}")
+                && tab.url == format!("{origin}/{path}")
+                && self.address == tab.url
+        };
+        let finish = |code: u8| {
+            RESULT.store(code, Ordering::SeqCst);
+
+            c.send_viewport_cmd(ViewportCommand::Close);
+        };
+        if tab.failed || test.started.elapsed() > Duration::from_secs(42) {
+            eprintln!(
+                "Smoke test failed at step {step}, title {:?}, URL {:?}, busy {}, notice {:?}",
+                tab.title, tab.url, tab.busy, self.notice
+            );
+            finish(10 + step);
+            return;
+        }
+        c.request_repaint_after(Duration::from_millis(70));
+        match step {
+            0 if ready("Start", "start") => {
+                self.bookmark();
+                self.read_later();
+                self.data.restore = true;
+                self.go(&format!("{origin}/next"))
+            }
+            1 if ready("Next", "next") && tab.can_back => self.command(c, "Back", false),
+            2 if ready("Start", "start") && tab.can_forward => self.command(c, "Forward", false),
+            3 if ready("Next", "next") => {
+                self.pin(0);
+                self.background(format!("{origin}/wake"));
+                if self.tabs[1].view.is_some() {
+                    finish(30);
+                    return;
+                }
+                self.open(format!("{origin}/private"), true);
+            }
+            4 if ready("Isolated", "private") => {
+                self.save_profile();
+                let disk =
+                    std::fs::read_to_string(self.root.join("profile.json")).unwrap_or_default();
+                if disk.is_empty()
+                    || disk.contains("/private")
+                    || disk.contains("Isolated")
+                    || !disk.contains("/wake")
+                    || self.data.bookmarks.len() != 1
+                    || self.data.reading.len() != 1
+                {
+                    finish(31);
+                    return;
+                }
+                self.close(self.active);
+                if !self.closed.is_empty() {
+                    finish(32);
+                    return;
+                }
+                self.select(1);
+                self.sleep_others();
+            }
+            5 if ready("Restored", "wake") => {
+                if self.tabs[0].view.is_some() {
+                    finish(33);
+                    return;
+                }
+                self.select(0);
+            }
+            6 if ready("Next", "next") => {
+                self.close(1);
+                self.reopen();
+            }
+            7 if ready("Restored", "wake") => {
+                println!(
+                    "Browserust engine, navigation, storage isolation, unload and restore checks passed."
+                );
+                finish(0);
+                return;
+            }
+            _ => return,
+        }
+        eprintln!("Verified engine step {step}.");
+        self.smoke.as_mut().unwrap().step += 1;
+        c.request_repaint()
+    }
+}

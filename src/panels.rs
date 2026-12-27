@@ -4,6 +4,9 @@ fn section(ui: &mut Ui, s: &str) {
     ui.add_space(7.);
     ui.label(RichText::new(s).font(bold(15.)));
 }
+fn hint(ui: &mut Ui, message: &str) {
+    ui.label(RichText::new(message).size(12.5).weak());
+}
 fn field(ui: &mut Ui, s: &mut String, hint: &str) -> Response {
     ui.add(
         TextEdit::singleline(s)
@@ -21,12 +24,13 @@ fn primary(ui: &mut Ui, s: &str, color: Color32) -> bool {
     .clicked()
 }
 impl Browser {
-    fn row(&self, ui: &mut Ui, icon: &str, name: &str, tail: &str) -> bool {
+    pub(super) fn row(&self, ui: &mut Ui, icon: &str, name: &str, tail: &str) -> bool {
         let t = self.theme();
         let (r, h) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::click());
         let h = h.on_hover_cursor(CursorIcon::PointingHand);
         let p = ui.painter();
-        if h.hovered() {
+        h.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
+        if h.hovered() || h.has_focus() {
             p.rect_filled(r, 8., t.hover);
         }
         self.art
@@ -84,7 +88,25 @@ impl Browser {
             Panel::Engines => ("search", "Search engine"),
             Panel::Web => return,
         };
-        let pos = r.min + vec2(28., 28.);
+        let stacked = !self.panel_stack.is_empty();
+        if stacked
+            && self
+                .art
+                .button(
+                    ui,
+                    center(r.min + vec2(23., 28.), 28., 28.),
+                    "chevron-left",
+                    "Go back",
+                    18.,
+                    t.dim,
+                )
+                .clicked()
+        {
+            self.back_panel();
+            return;
+        }
+        let p = ui.painter();
+        let pos = r.min + vec2(if stacked { 53. } else { 28. }, 28.);
         self.art.icon(
             p,
             glyph,
@@ -98,7 +120,7 @@ impl Browser {
             title,
             bold(19.),
             t.fg,
-            r.width() - 92.,
+            r.width() - 120.,
         );
         if self
             .art
@@ -115,7 +137,11 @@ impl Browser {
             self.panel(Panel::Web);
             return;
         }
-        let a = Rect::from_min_max(r.min + vec2(15., 56.), r.max - vec2(15., 12.));
+        ui.painter().line_segment(
+            [r.min + vec2(16., 54.), r.right_top() + vec2(-16., 54.)],
+            Stroke::new(1_f32, t.line),
+        );
+        let a = Rect::from_min_max(r.min + vec2(17., 65.), r.max - vec2(17., 12.));
         let mut u = ui.new_child(UiBuilder::new().max_rect(a).id_salt(("drawer", title)));
         u.set_clip_rect(a);
         u.spacing_mut().item_spacing.y = 5.;
@@ -126,7 +152,16 @@ impl Browser {
                 match self.panel {
                     Panel::Menu => self.menu(ui),
                     Panel::Tabs => {
-                        self.query_field(ui);
+                        if self.query_field(ui) {
+                            let q = self.query.to_lowercase();
+                            if let Some(i) = self.tabs.iter().position(|tab| {
+                                art::title(tab).to_lowercase().contains(&q)
+                                    || tab.url.to_lowercase().contains(&q)
+                            }) {
+                                self.select(i);
+                                return;
+                            }
+                        }
                         if !self.closed.is_empty()
                             && self.row(ui, "clock-arrow-up", "Reopen tab", "Ctrl+Shift+T")
                         {
@@ -211,11 +246,23 @@ impl Browser {
     fn menu(&mut self, ui: &mut Ui) {
         let c = ui.ctx().clone();
         let private = self.tabs[self.active].private;
-        if self.row(ui, "plus", "New tab", "Ctrl+T") {
+        if private && self.row(ui, "plus", "New regular tab", "Ctrl+N") {
+            self.open(String::new(), false)
+        }
+        if !private && self.row(ui, "plus", "New tab", "Ctrl+T") {
             self.open(String::new(), private)
         }
-        if self.row(ui, "hat-glasses", "New private tab", "Ctrl+Shift+N") {
+        if self.row(
+            ui,
+            "hat-glasses",
+            "New private tab",
+            if private { "Ctrl+T" } else { "Ctrl+Shift+N" },
+        ) {
             self.open(String::new(), true)
+        }
+        if self.row(ui, "command", "Quick switch", "Ctrl+K") {
+            self.panel(Panel::Web);
+            self.command(&c, "K", false)
         }
         if self.row(ui, "panels-top-left", "Search tabs", "Ctrl+Shift+A") {
             self.panel(Panel::Tabs)
@@ -304,6 +351,27 @@ impl Browser {
             self.panel(Panel::Web);
             return;
         }
+        if let Some((n, right)) = self.pending_close {
+            section(
+                ui,
+                &format!("Close {n} {}?", if n == 1 { "tab" } else { "tabs" }),
+            );
+            ui.label("Unsaved work will be lost. Pinned tabs stay open.");
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    self.pending_close = None;
+                }
+                if primary(ui, "Close tabs", self.theme().accent) {
+                    self.select(i);
+                    for j in (0..self.tabs.len()).rev() {
+                        if (j > i || (!right && j < i)) && !self.tabs[j].pinned {
+                            self.close(j)
+                        }
+                    }
+                }
+            });
+            return;
+        }
         let t = &self.tabs[i];
         let url = t.url.clone();
         let private = t.private;
@@ -355,13 +423,14 @@ impl Browser {
             ("Close tabs to the right", true),
             ("Close other tabs", false),
         ] {
-            if self.row(ui, "rows-3", s, "") {
-                self.select(i);
-                for j in (0..self.tabs.len()).rev() {
-                    if (j > i || (!only_right && j < i)) && !self.tabs[j].pinned {
-                        self.close(j)
-                    }
-                }
+            let n = self
+                .tabs
+                .iter()
+                .enumerate()
+                .filter(|(j, t)| (*j > i || (!only_right && *j < i)) && !t.pinned)
+                .count();
+            if n > 0 && self.row(ui, "rows-3", s, &n.to_string()) {
+                self.pending_close = Some((n, only_right));
                 return;
             }
         }
@@ -426,235 +495,410 @@ impl Browser {
             h.on_hover_text(&tab.url);
         }
     }
-    fn query_field(&mut self, ui: &mut Ui) {
-        let h = field(ui, &mut self.query, "Search by title or address");
+    fn query_field(&mut self, ui: &mut Ui) -> bool {
+        let prompt = if self.panel == Panel::Downloads {
+            "Search downloads"
+        } else {
+            "Search by title or address"
+        };
+        let h = field(ui, &mut self.query, prompt);
         if self.focus_query {
             h.request_focus();
             self.focus_query = false
         }
+        h.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
     }
     fn settings(&mut self, ui: &mut Ui) {
-        if self.row(ui, "search", "Search engine", SEARCH[self.data.search].0) {
-            self.panel(Panel::Engines)
-        }
-        if self.row(ui, "palette", "Appearance and shortcuts", "") {
-            self.panel(Panel::Customize)
-        }
-        if self.row(ui, "shield-check", "Privacy and site data", "") {
-            self.panel(Panel::Privacy)
+        let t = self.theme();
+        for (glyph, label, tail, p) in [
+            (
+                "search",
+                "Search engine",
+                SEARCH[self.data.search].0,
+                Panel::Engines,
+            ),
+            ("palette", "Appearance and shortcuts", "", Panel::Customize),
+            ("shield-check", "Privacy and site data", "", Panel::Privacy),
+        ] {
+            if self.row(ui, glyph, label, tail) {
+                self.panel(p);
+                return;
+            }
         }
         ui.separator();
         section(ui, "Startup and home");
-        self.dirty |= ui
-            .checkbox(&mut self.data.restore, "Restore regular tabs at startup")
-            .changed();
-        ui.weak("Pinned pages always reopen.");
-        field(
+        self.dirty |= toggle(
             ui,
-            &mut self.scratch,
-            "Home button URL or blank for new tab",
+            t,
+            "Restore regular tabs on startup",
+            &mut self.data.restore,
         );
-        if ui.button("Save home page").clicked() {
+        hint(ui, "Pinned pages always reopen.");
+        ui.add_space(3.);
+        let save = ui
+            .horizontal(|ui| {
+                let mut input = ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(Rect::from_min_size(
+                            ui.cursor().min,
+                            vec2(ui.available_width() - 69., 36.),
+                        ))
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                let h = field(
+                    &mut input,
+                    &mut self.scratch,
+                    "Home URL or blank for new tab",
+                );
+                ui.advance_cursor_after_rect(h.rect);
+                primary(ui, "Save", t.accent)
+                    || (h.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+            })
+            .inner;
+        if save {
             if self.scratch.trim().is_empty() {
                 self.data.home.clear();
                 self.dirty = true;
                 self.flash("Home opens a new tab")
             } else if let Some(u) = shortcut_url(&self.scratch) {
                 self.data.home = u;
+                self.scratch.clone_from(&self.data.home);
                 self.dirty = true;
                 self.flash("Home page saved")
             } else {
                 self.flash("Check the web address")
             }
         }
-        section(ui, "Default page zoom");
-        self.dirty |= ui
-            .add(
-                Slider::new(&mut self.data.zoom, 50..=200)
-                    .step_by(10.)
-                    .suffix("%"),
+        ui.add_space(3.);
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::hover());
+        left(
+            ui.painter(),
+            r.left_center() + vec2(4., 0.),
+            "Default page zoom",
+            FontId::proportional(13.5),
+            t.fg,
+            r.width() - 158.,
+        );
+        let at = r.right_center() - vec2(68., 0.);
+        ui.painter().rect_filled(center(at, 132., 32.), 9., t.field);
+        for (delta, icon, tip) in [(-10, "minus", "Zoom out"), (10, "plus", "Zoom in")] {
+            if self
+                .art
+                .button(
+                    ui,
+                    center(at + vec2(delta as f32 * 4.9, 0.), 29., 28.),
+                    icon,
+                    tip,
+                    16.,
+                    t.fg,
+                )
+                .clicked()
+            {
+                self.data.zoom = (self.data.zoom + delta).clamp(50, 250);
+                self.dirty = true;
+            }
+        }
+        text(
+            ui.painter(),
+            at,
+            &format!("{}%", self.data.zoom),
+            bold(13.),
+            t.fg,
+        );
+        if ui
+            .interact(
+                center(at, 62., 28.),
+                ui.id().with("reset-default"),
+                Sense::click(),
             )
-            .changed();
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Reset to 100%")
+            .clicked()
+        {
+            self.data.zoom = 100;
+            self.dirty = true;
+        }
         ui.separator();
         section(ui, "Memory saver");
-        ui.weak(format!(
-            "{} live pages across {} tabs",
-            self.tabs.iter().filter(|t| t.view.is_some()).count(),
-            self.tabs.len()
-        ));
-        if self.row(ui, "moon", "Unload background tabs", "") {
-            self.sleep_others()
+        let live = self.tabs.iter().filter(|tab| tab.view.is_some()).count();
+        let other = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(i, tab)| *i != self.active && tab.view.is_some())
+            .count();
+        hint(
+            ui,
+            &format!("Loaded pages   {live}      •      In background   {other}"),
+        );
+        if other > 0 && self.row(ui, "moon", "Unload background tabs", &other.to_string()) {
+            self.sleep_others();
+            self.flash("Background tabs unloaded")
         }
-        if ui
-            .checkbox(&mut self.data.economy, "Unload immediately on tab switch")
-            .changed()
-        {
+        if toggle(ui, t, "Unload on every tab switch", &mut self.data.economy) {
             self.dirty = true;
             if self.data.economy {
                 self.sleep_others()
             }
         }
         if !self.data.economy {
-            ui.label("Unload inactive, unpinned tabs after");
-            ui.horizontal(|ui| {
-                for (m, s) in [(0, "Never"), (5, "5 min"), (15, "15 min"), (60, "1 hr")] {
-                    self.dirty |= ui
-                        .selectable_value(&mut self.data.idle_minutes, m, s)
-                        .changed()
+            hint(ui, "Unload inactive, unpinned tabs after");
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
+            ui.painter().rect_filled(r, 9., t.field);
+            for (i, (m, s)) in [(0, "Never"), (5, "5 min"), (15, "15 min"), (60, "1 hour")]
+                .into_iter()
+                .enumerate()
+            {
+                let w = r.width() / 4.;
+                let a = Rect::from_min_size(r.min + vec2(w * i as f32, 0.), vec2(w, r.height()))
+                    .shrink(3.);
+                let h = ui
+                    .interact(a, ui.id().with(("idle", m)), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                let on = self.data.idle_minutes == m;
+                if on || h.hovered() || h.has_focus() {
+                    ui.painter()
+                        .rect_filled(a, 7., if on { t.accent } else { t.hover });
                 }
-            });
+                text(
+                    ui.painter(),
+                    a.center(),
+                    s,
+                    bold(13.),
+                    if on { rgb(0x171820) } else { t.fg },
+                );
+                if h.clicked() {
+                    self.data.idle_minutes = m;
+                    self.dirty = true;
+                }
+            }
         }
-        ui.weak("Unloaded pages keep their address and lose unsaved work.");
+        hint(
+            ui,
+            "Unloading keeps the address but stops playback and discards unsaved work.",
+        );
         #[cfg(windows)]
         {
             ui.separator();
-            section(ui, "Extensions • experimental");
-            if ui
-                .checkbox(
-                    &mut self.data.extensions,
-                    "Load unpacked WebView2 extensions",
-                )
-                .changed()
-            {
+            section(ui, "Extensions");
+            if toggle(ui, t, "Load unpacked extensions", &mut self.data.extensions) {
                 self.dirty = true;
-                if self.data.extensions {
-                    let _ = std::fs::create_dir_all(self.root.join("Extensions"));
+                if self.data.extensions
+                    && std::fs::create_dir_all(self.root.join("Extensions")).is_err()
+                {
+                    self.data.extensions = false;
+                    self.flash("Cannot create the extensions folder")
                 }
             }
-            ui.weak("Restart to apply. Uses separate site storage. Extensions can read page data. Only place trusted extension folders here.");
-            if self.row(ui, "copy", "Copy extension directory", "") {
+            hint(
+                ui,
+                "Experimental. Restart to apply. Uses separate site storage. Only load trusted extensions. They can read page data.",
+            );
+            if self.data.extensions && self.row(ui, "copy", "Copy extension directory", "") {
                 ui.ctx()
                     .copy_text(self.root.join("Extensions").display().to_string());
                 self.flash("Path copied")
             }
         }
         ui.separator();
-        ui.weak(format!(
-            "Browserust {}   •   MIT",
-            env!("CARGO_PKG_VERSION")
-        ));
-        if self.row(ui, "external-link", "View releases", "") {
+        if self.row(
+            ui,
+            "external-link",
+            "Browserust releases",
+            env!("CARGO_PKG_VERSION"),
+        ) {
             self.open(
                 "https://github.com/veki34715-create/browserust/releases".into(),
-                false,
+                self.tabs[self.active].private,
             )
         }
     }
     fn privacy(&mut self, ui: &mut Ui) {
+        let t = self.theme();
         section(ui, "Browsing data");
-        self.dirty |= ui
-            .checkbox(&mut self.data.forget, "Pause browsing history")
-            .changed();
-        self.dirty |= ui
-            .checkbox(&mut self.data.no_suggestions, "Hide address suggestions")
-            .changed();
+        self.dirty |= toggle(ui, t, "Pause browsing history", &mut self.data.forget);
+        self.dirty |= toggle(
+            ui,
+            t,
+            "Hide search suggestions",
+            &mut self.data.no_suggestions,
+        );
+        hint(
+            ui,
+            "Suggestions come from your tabs and library. Quick switch stays available.",
+        );
         if self.row(ui, "trash-2", "Clear browsing data", "") {
             self.panel(Panel::Clear)
         }
         ui.separator();
         section(ui, "New pages");
-        self.dirty |= ui
-            .checkbox(
-                &mut self.data.deny_permissions,
-                "Deny new site permission requests",
-            )
-            .changed();
-        self.dirty |= ui
-            .checkbox(&mut self.data.disable_scripts, "Disable JavaScript")
-            .changed();
+        self.dirty |= toggle(
+            ui,
+            t,
+            "Deny new permission requests",
+            &mut self.data.deny_permissions,
+        );
+        self.dirty |= toggle(ui, t, "Disable JavaScript", &mut self.data.disable_scripts);
         if cfg!(windows) {
-            self.dirty |= ui
-                .checkbox(
-                    &mut self.data.autofill,
-                    "Allow form autofill on regular pages",
-                )
-                .changed();
+            self.dirty |= toggle(
+                ui,
+                t,
+                "Allow form autofill in regular tabs",
+                &mut self.data.autofill,
+            );
         }
-        ui.weak("Applies to newly opened web views. Engine support varies. Previous permission grants may persist.");
+        hint(
+            ui,
+            "Changes apply to new web views. Engine support varies. Previous permission grants may persist.",
+        );
         ui.separator();
         if self.row(ui, "hat-glasses", "Open private tab", "Ctrl+Shift+N") {
             self.open(String::new(), true)
         }
-        ui.weak("Private tabs skip Browserust history, bookmarks, downloads list and session restore. Downloaded files remain on disk.");
+        hint(
+            ui,
+            "Private tabs skip Browserust history, bookmarks, downloads list and session restore. Downloaded files remain on disk.",
+        );
     }
     fn clear(&mut self, ui: &mut Ui) {
-        ui.label("History includes recent URLs and closed tabs. Bookmarks, the reading list and open tabs stay.");
-        if ui.button("Clear history").clicked() {
-            self.data.clear_history();
-            self.closed.clear();
-            self.dirty = true;
-            self.flash("History cleared")
-        }
-        ui.separator();
-        ui.label("Clearing the engine’s site data can sign you out and remove local website storage. Open a regular page first.");
-        if ui.button("Clear cookies and site data").clicked() {
-            let result = self
-                .tabs
-                .iter()
-                .find(|t| !t.private && t.view.is_some())
-                .and_then(|t| t.view.as_ref())
-                .map(|v| v.clear_all_browsing_data());
-            self.flash(match result {
-                Some(Ok(())) => "Site data removal requested",
-                Some(Err(_)) => "Could not clear site data",
-                None => "Open a regular page first",
-            })
+        let t = self.theme();
+        for (target, name, description) in [
+            (
+                ClearTarget::History,
+                "Browsing history",
+                "Remove recent URLs and closed tabs. Open tabs, bookmarks and the reading list stay.",
+            ),
+            (
+                ClearTarget::Sites,
+                "Cookies and site data",
+                "Clearing website storage may sign you out of sites. Open a regular page first.",
+            ),
+        ] {
+            section(ui, name);
+            hint(ui, description);
+            ui.add_space(4.);
+            if self.confirm_clear == Some(target) {
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        self.confirm_clear = None;
+                    }
+                    if primary(ui, "Confirm removal", t.accent) {
+                        self.confirm_clear = None;
+                        match target {
+                            ClearTarget::History => {
+                                self.data.clear_history();
+                                self.closed.clear();
+                                self.dirty = true;
+                                self.flash("History cleared");
+                            }
+                            ClearTarget::Sites => {
+                                let result = self
+                                    .tabs
+                                    .iter()
+                                    .find(|t| !t.private && t.view.is_some())
+                                    .and_then(|t| t.view.as_ref())
+                                    .map(|v| v.clear_all_browsing_data());
+                                self.flash(match result {
+                                    Some(Ok(())) => "Site data removal requested",
+                                    Some(Err(_)) => "Could not clear site data",
+                                    None => "Open a regular page first",
+                                })
+                            }
+                        }
+                    }
+                });
+            } else if ui
+                .button(if target == ClearTarget::History {
+                    "Clear history"
+                } else {
+                    "Clear site data"
+                })
+                .clicked()
+            {
+                self.confirm_clear = Some(target);
+            }
+            ui.add_space(7.);
+            ui.separator();
         }
     }
     fn custom(&mut self, ui: &mut Ui) {
+        let t = self.theme();
+        section(ui, "Wallpaper");
+        self.gallery(ui);
+        ui.separator();
         section(ui, "Appearance");
-        ui.horizontal(|ui| {
-            for (light, s) in [(false, "Dark"), (true, "Light")] {
-                self.dirty |= ui
-                    .selectable_value(&mut self.data.light, light, s)
-                    .changed()
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
+        ui.painter().rect_filled(r, 10., t.field);
+        for (i, (light, name, glyph)) in [(false, "Dark", "moon"), (true, "Light", "sun")]
+            .into_iter()
+            .enumerate()
+        {
+            let w = r.width() * 0.5;
+            let a =
+                Rect::from_min_size(r.min + vec2(w * i as f32, 0.), vec2(w, r.height())).shrink(3.);
+            let h = ui
+                .interact(a, ui.id().with(("theme", i)), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if light == self.data.light || h.hovered() {
+                ui.painter().rect_filled(a, 8., t.hover);
             }
-        });
+            self.art
+                .icon(ui.painter(), glyph, a.center() - vec2(23., 0.), 16., t.fg);
+            text(
+                ui.painter(),
+                a.center() + vec2(11., 0.),
+                name,
+                bold(13.),
+                t.fg,
+            );
+            if h.clicked() {
+                self.data.light = light;
+                self.dirty = true;
+            }
+        }
         ui.horizontal(|ui| {
+            ui.label("Accent");
+            ui.add_space(8.);
             for (i, col) in ACCENTS.iter().enumerate() {
-                let (r, h) = ui.allocate_exact_size(vec2(32., 32.), Sense::click());
-                ui.painter().circle_filled(r.center(), 13., rgb(*col));
+                let (r, h) = ui.allocate_exact_size(vec2(32., 34.), Sense::click());
+                ui.painter().circle_filled(r.center(), 12., rgb(*col));
                 if self.data.accent == i {
                     self.art
                         .icon(ui.painter(), "check", r.center(), 18., rgb(0x171821))
                 }
-                if h.clicked() {
+                if h.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                     self.data.accent = i;
                     self.dirty = true;
                 }
             }
         });
-        self.dirty |= ui
-            .checkbox(&mut self.data.vertical, "Vertical tabs in wide windows")
-            .changed();
-        self.dirty |= ui
-            .checkbox(&mut self.data.bar, "Show bookmarks bar")
-            .changed();
+        self.dirty |= toggle(
+            ui,
+            t,
+            "Vertical tabs in wide windows",
+            &mut self.data.vertical,
+        );
+        self.dirty |= toggle(ui, t, "Bookmarks bar", &mut self.data.bar);
+        self.dirty |= toggle(
+            ui,
+            t,
+            "Extra toolbar buttons",
+            &mut self.data.show_more_tools,
+        );
+        self.dirty |= toggle(ui, t, "Reduce motion", &mut self.data.disable_motion);
         ui.separator();
-        section(ui, "New tab");
-        ui.horizontal(|ui| {
-            if ui.button("Twilight Ridge").clicked() {
-                self.data.custom_wall = false;
-                self.data.plain = false;
-                self.art.wall = None;
-                self.dirty = true
+        section(ui, "Start page");
+        self.dirty |= toggle(ui, t, "Search only", &mut self.data.clean_home);
+        if !self.data.clean_home {
+            self.dirty |= toggle(ui, t, "Hide clock and date", &mut self.data.hide_clock);
+            if !self.data.hide_clock {
+                self.dirty |= toggle(ui, t, "12-hour time", &mut self.data.twelve);
             }
-            if ui.button("Plain").clicked() {
-                self.data.plain = true;
-                self.art.wall = None;
-                self.dirty = true
+            self.dirty |= toggle(ui, t, "Hide shortcuts", &mut self.data.hide_links);
+            if !self.data.hide_links {
+                self.dirty |= toggle(ui, t, "Hide shortcut names", &mut self.data.hide_labels);
             }
-            if ui.button("Upload").clicked() {
-                self.choose_wall(ui.ctx())
-            }
-        });
-        self.dirty |= ui.checkbox(&mut self.data.twelve, "12-hour time").changed();
-        self.dirty |= ui
-            .checkbox(&mut self.data.hide_clock, "Hide clock and date")
-            .changed();
-        self.dirty |= ui
-            .checkbox(&mut self.data.hide_links, "Hide shortcuts")
-            .changed();
+        }
         if self.row(ui, "search", "Search engine", SEARCH[self.data.search].0) {
             self.panel(Panel::Engines)
         }
@@ -673,16 +917,22 @@ impl Browser {
     fn editor(&mut self, ui: &mut Ui) {
         let edit = self.panel == Panel::Edit;
         section(ui, "Name");
-        field(ui, &mut self.name, "Page title");
+        let start = field(ui, &mut self.name, "Page title");
+        if self.focus_query {
+            start.request_focus();
+            self.focus_query = false
+        }
         section(ui, "Address");
-        field(ui, &mut self.scratch, "https://");
+        let addr = field(ui, &mut self.scratch, "https://");
         if edit {
             section(ui, "Folder");
             field(ui, &mut self.folder, "Optional folder name");
         }
         ui.add_space(8.);
         ui.horizontal(|ui| {
-            if primary(ui, "Save", self.theme().accent) {
+            if primary(ui, "Save", self.theme().accent)
+                || (addr.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+            {
                 let Some(url) = shortcut_url(&self.scratch) else {
                     self.flash("Enter a valid website address");
                     return;
@@ -706,7 +956,9 @@ impl Browser {
                                 .folders
                                 .insert(url.clone(), self.folder.trim().to_owned());
                         }
-                        self.data.names.insert(url, name);
+                        self.data.aliases.remove(&old);
+                        self.data.forget_unused_title(&old);
+                        self.data.aliases.insert(url, name);
                         self.panel(Panel::Bookmarks)
                     }
                 } else {
@@ -743,22 +995,19 @@ impl Browser {
                 if ui.button("Import HTML").clicked() {
                     self.import_bookmarks()
                 }
-                if ui.button("Export HTML").clicked() {
-                    if let Some(path) = rfd::FileDialog::new()
+                if ui.button("Export HTML").clicked()
+                    && let Some(path) = rfd::FileDialog::new()
                         .set_file_name("Browserust-bookmarks.html")
                         .save_file()
-                    {
-                        if std::fs::write(path, self.data.export()).is_ok() {
-                            self.flash("Bookmarks exported")
-                        } else {
-                            self.flash("Export failed")
-                        }
+                {
+                    if std::fs::write(path, self.data.export()).is_ok() {
+                        self.flash("Bookmarks exported")
+                    } else {
+                        self.flash("Export failed")
                     }
                 }
             });
-            self.dirty |= ui
-                .checkbox(&mut self.data.bar, "Show bookmarks bar")
-                .changed();
+            self.dirty |= toggle(ui, t, "Show bookmarks bar", &mut self.data.bar);
             let folders = self
                 .data
                 .folders
@@ -775,16 +1024,19 @@ impl Browser {
             }
         } else if p == Panel::Reading {
             let saved = self.data.reading.contains(&self.tabs[self.active].url);
-            if self.row(
-                ui,
-                "book-open",
-                if saved {
-                    "Remove current page"
-                } else {
-                    "Save current page"
-                },
-                "",
-            ) {
+            if !self.tabs[self.active].url.is_empty()
+                && !self.tabs[self.active].private
+                && self.row(
+                    ui,
+                    "book-open",
+                    if saved {
+                        "Remove current page"
+                    } else {
+                        "Save current page"
+                    },
+                    "",
+                )
+            {
                 self.read_later()
             }
         } else if p == Panel::History {
@@ -793,16 +1045,20 @@ impl Browser {
                 return;
             }
         } else if p == Panel::Downloads {
-            if self.row(ui, "folder-open", "Open Downloads folder", "") {
-                if let Some(path) = directories::UserDirs::new()
+            if self.row(ui, "folder-open", "Open Downloads folder", "")
+                && let Some(path) = directories::UserDirs::new()
                     .and_then(|d| d.download_dir().map(|p| p.to_owned()))
-                {
-                    open_folder(path);
-                }
+            {
+                open_folder(path);
             }
-            ui.weak("Completed transfers from this session. Removing a record keeps the file.");
+            if !self.downloads.is_empty() {
+                hint(
+                    ui,
+                    "Click a download to copy its path. Removing the entry keeps the file.",
+                )
+            }
         }
-        self.query_field(ui);
+        let enter = self.query_field(ui);
         let q = self.query.to_lowercase();
         let list = match p {
             Panel::History => &self.data.history,
@@ -819,21 +1075,61 @@ impl Browser {
                         || u.to_lowercase().contains(&q)
                         || self
                             .data
-                            .names
-                            .get(*u)
+                            .page_name(u)
                             .is_some_and(|s| s.to_lowercase().contains(&q)))
             })
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
         if indices.is_empty() {
-            ui.add_space(14.);
-            ui.weak(if q.is_empty() {
-                "Nothing saved here yet."
+            ui.add_space(26.);
+            let (glyph, title, note) = if !q.is_empty() {
+                ("search", "No matches", "Try another title or address.")
             } else {
-                "No matches."
+                match p {
+                    Panel::History if self.data.forget => (
+                        "pause",
+                        "History is paused",
+                        "Turn history back on in Privacy.",
+                    ),
+                    Panel::History => (
+                        "history",
+                        "No recent pages",
+                        "Sites you visit in regular tabs will appear here.",
+                    ),
+                    Panel::Reading => (
+                        "book-open",
+                        "Your reading list is empty",
+                        "Open a page and choose Save current page to keep it here.",
+                    ),
+                    Panel::Bookmarks => (
+                        "star",
+                        "Keep your favorite pages here",
+                        "Click the star in the address bar or import a bookmarks file.",
+                    ),
+                    _ => (
+                        "download",
+                        "No downloads yet",
+                        "Completed downloads will appear here during this session.",
+                    ),
+                }
+            };
+            ui.vertical_centered(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(52., 52.), Sense::hover());
+                ui.painter().circle_filled(r.center(), 26., t.field);
+                self.art.icon(
+                    ui.painter(),
+                    glyph,
+                    r.center(),
+                    23.,
+                    if self.data.light { t.fg } else { t.accent },
+                );
+                ui.add_space(6.);
+                ui.label(RichText::new(title).font(bold(15.)));
+                hint(ui, note);
             });
+            return;
         }
-        let mut action = None;
+        let mut action = enter.then_some((indices[0], 0));
         ScrollArea::vertical()
             .max_height(ui.available_height().max(120.))
             .show_rows(ui, 49., indices.len(), |ui, range| {
@@ -855,7 +1151,7 @@ impl Browser {
                         self.art
                             .mark(ui.painter(), u, pt + vec2(15., 0.), 18., t.dim)
                     }
-                    let title = self.data.names.get(u).cloned().unwrap_or_else(|| {
+                    let title = self.data.page_name(u).cloned().unwrap_or_else(|| {
                         if p == Panel::Downloads {
                             std::path::Path::new(u)
                                 .file_name()
@@ -923,7 +1219,7 @@ impl Browser {
                 1 => {
                     self.panel(Panel::Edit);
                     self.index = Some(i);
-                    self.name = self.data.names.get(&u).cloned().unwrap_or_else(|| host(&u));
+                    self.name = self.data.page_name(&u).cloned().unwrap_or_else(|| host(&u));
                     self.folder = self.data.folders.get(&u).cloned().unwrap_or_default();
                     self.scratch = u;
                 }
@@ -932,11 +1228,10 @@ impl Browser {
                     match p {
                         Panel::History => self.data.forget_url(&u),
                         Panel::Bookmarks => {
-                            self.data.bookmarks.remove(i);
-                            self.data.folders.remove(&u);
+                            self.data.remove_bookmark(&u);
                         }
                         Panel::Reading => {
-                            self.data.reading.remove(i);
+                            self.data.remove_reading(&u);
                         }
                         _ => {
                             self.downloads.remove(i);
@@ -947,7 +1242,7 @@ impl Browser {
                     ui.ctx().copy_text(u);
                     self.flash("Download details copied")
                 }
-                3 => self.open(u, self.tabs[self.active].private),
+                3 => self.background(u),
                 _ => self.go(&u),
             }
         }
