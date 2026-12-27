@@ -69,6 +69,7 @@ impl Browser {
         );
         let h = ui.add(
             TextEdit::singleline(&mut self.rules_input)
+                .id(Id::new("ad-domain-input"))
                 .hint_text("ads.example.com")
                 .char_limit(2048)
                 .desired_width(f32::INFINITY)

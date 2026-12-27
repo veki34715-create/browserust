@@ -533,7 +533,9 @@ fn toolbar_shield_adds_and_persists_only_normalized_hosts() {
     let mut s = Shell::new();
     s.click(1150., 62.);
     assert_eq!(s.b.panel, Panel::Protection);
-    s.click(1012., 322.);
+    // WebKit can show an extra "Applying rules" line above this widget.
+    let input = s.ctx.read_response(Id::new("ad-domain-input")).unwrap();
+    s.button(input.rect.center(), PointerButton::Primary);
     s.type_text("https://Ads.EXAMPLE.org/ad.js?private=123");
     s.press(Key::Enter, NONE);
     assert_eq!(s.b.data.protection.custom, ["ads.example.org"]);
