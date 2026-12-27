@@ -106,6 +106,8 @@ pub struct Profile {
     pub selected: usize,
     pub bar: bool,
     pub vertical: bool,
+    pub rail_collapsed: bool,
+    pub rail_width: u16,
     pub scene: usize,
     pub plain: bool,
     pub dim: u8,
@@ -140,6 +142,9 @@ impl Profile {
         }
         let shortcuts = self.shortcuts.get_or_insert_with(defaults);
         shortcuts.retain(|v| allowed(&v.url));
+        if !(172..=350).contains(&self.rail_width) {
+            self.rail_width = 210;
+        }
         self.dim = self.dim.min(70);
         for group in &mut self.groups {
             let mut seen = std::collections::HashSet::new();

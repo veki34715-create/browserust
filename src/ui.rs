@@ -191,10 +191,16 @@ impl Browser {
                     }
                     r.min.y += 32.;
                 }
-                if self.data.vertical && r.width() > 860. {
-                    let rail = Rect::from_min_size(r.min, vec2(210., r.height()));
+                if self.data.vertical {
+                    let room = r.width() - if self.panel != Panel::Web { 655. } else { 342. };
+                    let width = if self.data.rail_collapsed || room < 172. {
+                        56.
+                    } else {
+                        (self.data.rail_width as f32).min(room)
+                    };
+                    let rail = Rect::from_min_size(r.min, vec2(width, r.height()));
                     self.rail(ui, rail);
-                    r.min.x += 210.;
+                    r.min.x += width;
                 }
                 let drawer = if self.panel != Panel::Web {
                     let w = if self.panel == Panel::Menu {

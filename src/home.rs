@@ -191,7 +191,7 @@ impl Browser {
         if self.engine_picker {
             self.home_engines(ui, m.field, r)
         } else if show_results {
-            let items = self.search_results(&self.home_input, false);
+            let items = self.suggestions(true);
             let rect = Rect::from_min_max(
                 m.field.left_bottom() + vec2(0., 9.),
                 pos2(m.field.right(), r.bottom() - 10.),
@@ -344,7 +344,7 @@ impl Browser {
             && (editor.has_focus() || editor.lost_focus() || self.home_highlight.is_some())
             && !self.engine_picker;
         if show {
-            let choices = self.search_results(&self.home_input, false);
+            let choices = self.suggestions(true);
             let visible = choices.len().min(super::search::rows_available(
                 ui.max_rect().bottom() - area.bottom() - 19.,
             ));
@@ -379,7 +379,7 @@ impl Browser {
         };
         let item = idx
             .or_else(|| commands.then_some(0))
-            .and_then(|i| self.search_results(&self.home_input, false).get(i).cloned());
+            .and_then(|i| self.suggestions(true).get(i).cloned());
         if let Some(item) = item {
             self.launch(c, item)
         } else if commands {

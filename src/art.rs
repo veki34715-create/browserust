@@ -154,6 +154,11 @@ impl Art {
         }
     }
     pub fn icon(&self, p: &Painter, name: &str, at: Pos2, size: f32, color: Color32) {
+        #[cfg(test)]
+        assert!(
+            self.uv.contains_key(name),
+            "Missing icon {name} in the local glyph atlas"
+        );
         if let Some(uv) = self.uv.get(name) {
             p.image(self.icons.id(), center(at, size, size), *uv, color);
         }

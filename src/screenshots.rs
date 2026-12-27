@@ -14,6 +14,8 @@ const VIEWS: &[(&str, f32, f32)] = &[
     ("plain", 1060., 750.),
     ("library", 1300., 830.),
     ("groups", 1260., 790.),
+    ("address", 1180., 660.),
+    ("split", 1360., 790.),
     ("privacy", 1160., 735.),
     ("settings", 1130., 735.),
     ("menu", 1210., 755.),
@@ -22,6 +24,7 @@ const VIEWS: &[(&str, f32, f32)] = &[
     ("engines", 1200., 760.),
     ("tabs", 1100., 760.),
     ("vertical", 1200., 810.),
+    ("icons", 1040., 720.),
     ("short", 900., 480.),
     ("short-results", 760., 500.),
     ("tab-tools", 1200., 800.),
@@ -79,6 +82,21 @@ impl Browser {
             }
             "customize" | "compact-custom" => self.panel(Panel::Customize),
             "private" | "compact-private" => self.open(String::new(), true),
+            "address" | "split" => {
+                self.open(
+                    "https://doc.rust-lang.org/book/ch01-01-installation.html".into(),
+                    false,
+                );
+                self.tabs[self.active].title =
+                    "Installation • The Rust Programming Language".into();
+                if key == "split" {
+                    self.open("https://github.com/rust-lang/rust".into(), false);
+                    self.tabs[self.active].title = "Rust on GitHub".into();
+                    self.toggle_split(1);
+                } else {
+                    self.panel(Panel::Info);
+                }
+            }
             "groups" => {
                 let pages = defaults();
                 self.data.groups.push(TabGroup {
@@ -124,7 +142,8 @@ impl Browser {
                 self.home_focus = true;
             }
             "engines" => self.engine_picker = true,
-            "tabs" | "vertical" | "tab-tools" | "small-rail" | "small-rail-custom" => {
+            "tabs" | "vertical" | "icons" | "tab-tools" | "small-rail" | "small-rail-custom" => {
+                self.data.rail_collapsed = key == "icons";
                 self.data.vertical = !matches!(key, "tabs" | "tab-tools");
                 for link in defaults()
                     .into_iter()

@@ -5,6 +5,7 @@ const HEIGHT: f32 = 47.;
 pub enum Target {
     Switch(u64),
     Group(usize),
+    ToggleRail,
     Open(String),
     Panel(Panel),
     Action(&'static str, bool),
@@ -16,6 +17,52 @@ pub struct Match {
     detail: String,
     kind: &'static str,
     icon: &'static str,
+}
+pub struct CachedResults {
+    tab: u64,
+    input: String,
+    quick: bool,
+    matches: std::rc::Rc<[Match]>,
+}
+
+fn paint_address(p: &Painter, r: Rect, raw: &str, t: art::Theme) {
+    use url::Position;
+    let Ok(url) = url::Url::parse(raw) else {
+        return;
+    };
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = r.width();
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    for (part, font_id, color) in [
+        (
+            &url[..Position::BeforeHost],
+            FontId::proportional(13.5),
+            t.dim,
+        ),
+        (
+            &url[Position::BeforeHost..Position::AfterPort],
+            bold(13.5),
+            t.fg,
+        ),
+        (
+            &url[Position::AfterPort..],
+            FontId::proportional(13.5),
+            t.dim,
+        ),
+    ] {
+        job.append(
+            part,
+            0.,
+            TextFormat {
+                font_id,
+                color,
+                ..Default::default()
+            },
+        );
+    }
+    let g = p.layout_job(job);
+    p.galley(r.left_center() - vec2(0., g.size().y * 0.5), g, t.fg);
 }
 impl Match {
     fn page(name: String, url: &str, kind: &'static str, target: Target) -> Self {
@@ -51,9 +98,15 @@ fn relevant(name: &str, url: &str, words: &[&str]) -> bool {
     let url = url.to_lowercase();
     words.iter().all(|w| name.contains(w) || url.contains(w))
 }
-fn commands() -> [(&'static str, &'static str, &'static str, Target); 18] {
+fn commands() -> [(&'static str, &'static str, &'static str, Target); 19] {
     [
         ("New tab", "Ctrl+T", "plus", Target::Action("T", false)),
+        (
+            "Switch tab layout",
+            "Vertical or horizontal tabs",
+            "panel-left",
+            Target::ToggleRail,
+        ),
         (
             "Toggle split view",
             "Ctrl+Shift+E",
@@ -159,6 +212,31 @@ fn commands() -> [(&'static str, &'static str, &'static str, Target); 18] {
     ]
 }
 impl Browser {
+    // A long bookmarks file should only be searched once per changed query.
+    pub fn suggestions(&mut self, home: bool) -> std::rc::Rc<[Match]> {
+        let input = if home {
+            &self.home_input
+        } else {
+            &self.address
+        };
+        let quick = !home && self.quick_search;
+        let id = self.tabs[self.active].id;
+        if let Some(cached) = &self.matches
+            && cached.tab == id
+            && cached.input == *input
+            && cached.quick == quick
+        {
+            return cached.matches.clone();
+        }
+        let matches: std::rc::Rc<[Match]> = self.search_results(input, quick).into();
+        self.matches = Some(CachedResults {
+            tab: id,
+            input: input.clone(),
+            quick,
+            matches: matches.clone(),
+        });
+        matches
+    }
     pub fn search_results(&self, raw: &str, quick: bool) -> Vec<Match> {
         let query = raw.trim().to_lowercase();
         let only_actions = query.starts_with('>');
@@ -285,6 +363,11 @@ impl Browser {
             }
             Target::Open(url) => self.go(&url),
             Target::Group(i) => self.open_group(i),
+            Target::ToggleRail => {
+                self.data.vertical = !self.data.vertical;
+                self.scroll_to = true;
+                self.dirty = true;
+            }
             Target::Panel(p) => self.panel(p),
             Target::Action(key, shift) => self.command(c, key, shift),
         }
@@ -382,6 +465,26 @@ impl Browser {
     pub fn address_input(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.theme();
         let c = ui.ctx().clone();
+        let id = Id::new("address");
+        let page = &self.tabs[self.active].url;
+        if !page.is_empty()
+            && !self.focus
+            && !self.editing
+            && !self.suggest
+            && !self.quick_search
+            && !ui.memory(|m| m.has_focus(id))
+        {
+            self.address.clone_from(page);
+            let hit = ui
+                .interact(r, id, Sense::click())
+                .on_hover_cursor(CursorIcon::Text);
+            paint_address(ui.painter(), r, page, t);
+            if hit.clicked() || hit.gained_focus() {
+                self.focus = true;
+                c.request_repaint()
+            }
+            return;
+        }
         let mut sub = ui.new_child(
             UiBuilder::new()
                 .max_rect(r)
@@ -419,11 +522,11 @@ impl Browser {
             if hit.changed() {
                 self.suggestion = None;
             }
-            self.suggest = modes || !self.search_results(&self.address, false).is_empty()
+            self.suggest = modes || !self.suggestions(false).is_empty()
         }
         let enter = hit.lost_focus() && c.input(|i| i.key_pressed(Key::Enter));
         if self.suggest {
-            let items = self.search_results(&self.address, self.quick_search);
+            let items = self.suggestions(false);
             let visible = items.len().min(rows_available(
                 c.content_rect().height() - r.bottom() - 118.,
             ));
@@ -450,6 +553,7 @@ impl Browser {
         }
     }
     pub fn dismiss_search(&mut self) {
+        self.matches = None;
         self.suggest = false;
         self.suggestion = None;
         self.quick_search = false;
@@ -457,7 +561,7 @@ impl Browser {
         self.address.clone_from(&self.tabs[self.active].url);
     }
     pub fn show_suggestions(&mut self, ui: &mut Ui, area: Rect, body: Rect) -> f32 {
-        let items = self.search_results(&self.address, self.quick_search);
+        let items = self.suggestions(false);
         let count = items.len().min(rows_available(body.height() - 90.));
         let h = if count == 0 {
             42.

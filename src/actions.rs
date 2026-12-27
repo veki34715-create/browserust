@@ -13,6 +13,7 @@ pub fn is_command(key: &str, shift: bool) -> bool {
             | "K"
             | "P"
             | "Tab"
+            | "Settings"
             | "Plus"
             | "Minus"
             | "F11"

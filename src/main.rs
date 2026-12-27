@@ -129,6 +129,7 @@ struct Browser {
     focus_find: bool,
     scroll_to: bool,
     suggestion: Option<usize>,
+    matches: Option<search::CachedResults>,
     suggest: bool,
     folder: String,
     fullscreen: bool,
@@ -219,6 +220,7 @@ impl Browser {
             focus_find: false,
             scroll_to: true,
             suggestion: None,
+            matches: None,
             suggest: false,
             folder: String::new(),
             fullscreen: false,
@@ -309,6 +311,7 @@ impl Browser {
             }
         }
         self.active = i;
+        self.matches = None;
         self.pending_close = None;
         self.quick_search = false;
         self.engine_picker = false;
@@ -412,6 +415,7 @@ impl Browser {
             else {
                 continue;
             };
+            self.matches = None;
             let t = &mut self.tabs[i];
             match event {
                 #[cfg(not(target_os = "macos"))]
@@ -788,6 +792,16 @@ impl eframe::App for Browser {
             }
         }
         let rect = self.draw(ctx);
+        if self.dirty || (!self.suggest && self.home_input.is_empty()) {
+            self.matches = None;
+        }
+        if self.data.economy && !self.tabs[self.active].url.is_empty() {
+            self.art.wall = None;
+            self.art.scene_key = None;
+            if self.panel != Panel::Customize {
+                self.art.thumbs.clear();
+            }
+        }
         self.display(frame, ctx, rect);
         self.persist_changes(ctx);
     }

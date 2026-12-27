@@ -381,3 +381,129 @@ fn split_only_pairs_pages_in_the_same_browsing_mode() {
     assert!(s.b.pair.is_none());
     assert_eq!(s.url(), "https://docs.example/");
 }
+
+#[test]
+fn collapse_expand_and_reorder_vertical_tabs() {
+    let mut s = Shell::new();
+    s.b.data.vertical = true;
+    s.b.go("https://a.example/");
+    s.b.open("https://b.example/".into(), false);
+    s.b.open("https://c.example/".into(), false);
+    s.settle();
+    s.click(189., 21.);
+    assert!(s.b.data.rail_collapsed);
+    s.click(32., 202.);
+    assert_eq!(s.url(), "https://a.example/");
+    s.click(189., 21.);
+    assert!(!s.b.data.rail_collapsed);
+    let from = pos2(63., 200.);
+    let to = pos2(63., 288.);
+    s.frame(vec![Input::PointerMoved(from)], NONE);
+    s.frame(
+        vec![Input::PointerButton {
+            pos: from,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: NONE,
+        }],
+        NONE,
+    );
+    s.frame(vec![Input::PointerMoved(to)], NONE);
+    s.frame(
+        vec![Input::PointerButton {
+            pos: to,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: NONE,
+        }],
+        NONE,
+    );
+    s.settle();
+    assert_eq!(s.b.active, 2);
+    assert_eq!(s.url(), "https://a.example/");
+    s.press(Key::K, CMD);
+    s.type_text("horizontal");
+    s.press(Key::Enter, NONE);
+    assert!(!s.b.data.vertical);
+}
+
+#[test]
+fn all_drawers_and_both_themes_have_icons_at_minimum_size() {
+    let mut s = Shell::new();
+    s.size = vec2(740., 480.);
+    s.b.go("https://github.com/");
+    s.b.bookmark();
+    s.b.read_later();
+    s.b.open("https://example.org/".into(), false);
+    s.b.data.visit("https://example.org/");
+    s.b.data.bar = true;
+    s.b.data.show_more_tools = true;
+    for light in [false, true] {
+        s.b.data.light = light;
+        for panel in [
+            Panel::Menu,
+            Panel::Settings,
+            Panel::Privacy,
+            Panel::Clear,
+            Panel::Customize,
+            Panel::Groups,
+            Panel::Bookmarks,
+            Panel::Reading,
+            Panel::Edit,
+            Panel::History,
+            Panel::Info,
+            Panel::Tabs,
+            Panel::TabTools,
+            Panel::Downloads,
+            Panel::Engines,
+            Panel::Shortcut,
+        ] {
+            s.b.panel(panel);
+            s.settle();
+        }
+    }
+}
+
+#[test]
+fn confirm_before_clearing_history_and_keep_saved_items() {
+    let mut s = Shell::new();
+    s.b.data.visit("https://a.example/");
+    s.b.data.bookmarks.push("https://a.example/".into());
+    s.b.panel(Panel::Clear);
+    s.settle();
+    s.click(978., 246.);
+    assert_eq!(s.b.confirm_clear, Some(ClearTarget::History));
+    assert_eq!(s.b.data.history.len(), 1);
+    s.click(1069., 246.);
+    assert!(s.b.data.history.is_empty());
+    assert_eq!(s.b.data.bookmarks.len(), 1);
+}
+
+#[test]
+fn clicking_address_replaces_the_whole_url_and_escape_restores_it() {
+    let mut s = Shell::new();
+    s.b.go("https://example.com/long/path?q=7");
+    s.settle();
+    s.click(260., 62.);
+    s.type_text("replacement.example");
+    assert_eq!(s.b.address, "replacement.example");
+    s.press(Key::Escape, NONE);
+    assert_eq!(s.b.address, "https://example.com/long/path?q=7");
+    s.click(650., 62.);
+    s.type_text("replacement.example");
+    s.press(Key::Enter, NONE);
+    assert_eq!(s.url(), "https://replacement.example/");
+}
+#[test]
+fn cached_suggestions_are_reset_across_private_boundary() {
+    let mut s = Shell::new();
+    s.b.data.visit("https://example.com/");
+    s.type_text("example");
+    let a = s.b.suggestions(true);
+    let b = s.b.suggestions(true);
+    assert!(std::rc::Rc::ptr_eq(&a, &b));
+    assert_eq!(a.len(), 1);
+    s.press(Key::N, CMD | Modifiers::SHIFT);
+    s.type_text("example");
+    assert!(s.b.suggestions(true).is_empty());
+}

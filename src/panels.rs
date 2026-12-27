@@ -58,14 +58,54 @@ impl Browser {
         ui.painter().rect_filled(r, 0., self.theme().top);
         let mut u = ui.new_child(UiBuilder::new().max_rect(r.shrink(8.)).id_salt("rail"));
         u.set_clip_rect(r);
-        if self.row(&mut u, "plus", "New tab", "Ctrl+T") {
-            self.open(String::new(), self.tabs[self.active].private)
-        }
-        if self.row(&mut u, "hat-glasses", "Private tab", "") {
-            self.open(String::new(), true)
+        let t = self.theme();
+        let private = self.tabs[self.active].private;
+        let compact = r.width() < 100.;
+        for (glyph, name, key, mode) in [
+            (
+                "plus",
+                if private {
+                    "New regular tab"
+                } else {
+                    "New tab"
+                },
+                if private { "Ctrl+N" } else { "Ctrl+T" },
+                false,
+            ),
+            ("hat-glasses", "Private tab", "", true),
+        ] {
+            let clicked = if compact {
+                let (a, _) = u.allocate_exact_size(vec2(38., 32.), Sense::hover());
+                self.art.button(&mut u, a, glyph, name, 18., t.fg).clicked()
+            } else {
+                self.row(&mut u, glyph, name, key)
+            };
+            if clicked {
+                self.open(String::new(), mode);
+            }
         }
         u.separator();
         ScrollArea::vertical().show(&mut u, |ui| self.tab_list(ui, true));
+        if !compact {
+            let grip = Rect::from_min_size(r.right_top() - vec2(6., 0.), vec2(6., r.height()));
+            let h = ui
+                .interact(grip, ui.id().with("rail-resize"), Sense::click_and_drag())
+                .on_hover_cursor(CursorIcon::ResizeHorizontal)
+                .on_hover_text("Resize sidebar • Double-click to reset");
+            if h.hovered() || h.dragged() {
+                ui.painter()
+                    .rect_filled(center(grip.center(), 2., r.height()), 1., t.accent);
+            }
+            if h.double_clicked() {
+                self.data.rail_width = 210;
+                self.dirty = true
+            } else if h.dragged()
+                && let Some(p) = h.interact_pointer_pos()
+            {
+                self.data.rail_width = (p.x - r.left() + 3.).round().clamp(172., 350.) as u16;
+                self.dirty = true;
+            }
+        }
     }
     pub fn drawer(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.theme();
@@ -186,6 +226,26 @@ impl Browser {
                             self.flash("Background tabs unloaded")
                         }
                         ui.separator();
+                        if self.row(
+                            ui,
+                            if self.data.vertical {
+                                "panel-top"
+                            } else {
+                                "panel-left"
+                            },
+                            if self.data.vertical {
+                                "Use horizontal tabs"
+                            } else {
+                                "Use vertical tabs"
+                            },
+                            "",
+                        ) {
+                            self.data.vertical = !self.data.vertical;
+                            self.dirty = true;
+                            self.scroll_to = true;
+                            self.panel(Panel::Web);
+                            return;
+                        }
                         self.tab_list(ui, false)
                     }
                     Panel::TabTools => self.tab_tools(ui),
@@ -491,6 +551,10 @@ impl Browser {
             self.query.to_lowercase()
         };
         let t = self.theme();
+        let compact = rail && ui.available_width() < 100.;
+        let mut positions = vec![];
+        let mut dragging = None;
+        let partner = self.partner();
         for (i, tab) in self.tabs.iter().enumerate() {
             let name = title(tab);
             if !q.is_empty()
@@ -499,49 +563,120 @@ impl Browser {
             {
                 continue;
             }
-            let (r, h) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::click());
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
+            positions.push((i, r));
+            let h = ui
+                .interact(
+                    r,
+                    ui.id().with(("rail-tab", tab.id)),
+                    if rail {
+                        Sense::click_and_drag()
+                    } else {
+                        Sense::click()
+                    },
+                )
+                .on_hover_cursor(CursorIcon::PointingHand);
             if rail && self.scroll_to && i == self.active {
                 h.scroll_to_me(None);
                 self.scroll_to = false
             }
-            if h.hovered() || i == self.active {
-                ui.painter().rect_filled(r, 8., t.hover);
+            if h.hovered() || h.has_focus() || i == self.active || Some(i) == partner {
+                ui.painter().rect_filled(r, 9., t.hover);
             }
-            self.tab_icon(ui.painter(), tab, r.left_center() + vec2(16., 0.));
-            left(
-                ui.painter(),
-                r.left_center() + vec2(34., 0.),
-                &name,
-                FontId::proportional(13.),
-                t.fg,
-                r.width() - 67.,
-            );
-            if self
-                .art
-                .button(
-                    ui,
-                    center(r.right_center() - vec2(15., 0.), 24., 24.),
-                    "x",
-                    "Close tab",
-                    15.,
+            if i == self.active {
+                ui.painter().rect_filled(
+                    center(r.left_center() + vec2(1.5, 0.), 3., 18.),
+                    2.,
+                    t.accent,
+                );
+            }
+            if tab.pinned {
+                self.art.icon(
+                    ui.painter(),
+                    "pin",
+                    if compact {
+                        r.right_top() + vec2(-7., 6.)
+                    } else {
+                        r.right_center() - vec2(43., 0.)
+                    },
+                    if compact { 10. } else { 14. },
                     t.dim,
-                )
-                .clicked()
-                || h.middle_clicked()
+                );
+            }
+            self.tab_icon(
+                ui.painter(),
+                tab,
+                if compact {
+                    r.center()
+                } else {
+                    r.left_center() + vec2(18., 0.)
+                },
+            );
+            if !compact {
+                left(
+                    ui.painter(),
+                    r.left_center() + vec2(35., 0.),
+                    &name,
+                    FontId::proportional(13.),
+                    t.fg,
+                    r.width() - if tab.pinned { 92. } else { 67. },
+                );
+            }
+            if h.middle_clicked()
+                || (!compact
+                    && self
+                        .art
+                        .button(
+                            ui,
+                            center(r.right_center() - vec2(15., 0.), 24., 24.),
+                            "x",
+                            "Close tab",
+                            15.,
+                            t.dim,
+                        )
+                        .clicked())
             {
                 self.close(i);
-                break;
+                return;
             }
             if h.clicked() {
                 self.select(i);
-                break;
+                return;
             }
             if h.secondary_clicked() {
                 self.menu_tab = i;
                 self.panel(Panel::TabTools);
-                break;
+                return;
             }
-            h.on_hover_text(&tab.url);
+            if rail && (h.dragged() || h.drag_stopped()) {
+                dragging = Some((i, h.drag_stopped()));
+            }
+            h.on_hover_text(if tab.url.is_empty() {
+                name
+            } else {
+                format!("{name}\n{}", tab.url)
+            });
+        }
+        if positions.is_empty() {
+            hint(ui, "No open tabs match this search.");
+        }
+        if let Some((from, stop)) = dragging
+            && let Some(pt) = ui.input(|i| i.pointer.interact_pos())
+            && let Some((to, rect)) = positions.into_iter().find(|(i, r)| {
+                r.expand(3.5).contains(pt) && self.tabs[*i].pinned == self.tabs[from].pinned
+            })
+            && from != to
+        {
+            let at = if to < from {
+                rect.center_top() - vec2(0., 3.)
+            } else {
+                rect.center_bottom() + vec2(0., 3.)
+            };
+            ui.painter()
+                .rect_filled(center(at, rect.width(), 2.), 2., t.accent);
+            if stop {
+                self.move_tab(from, to)
+            }
         }
     }
     fn query_field(&mut self, ui: &mut Ui) -> bool {
@@ -923,12 +1058,10 @@ impl Browser {
                 }
             }
         });
-        self.dirty |= toggle(
-            ui,
-            t,
-            "Vertical tabs in wide windows",
-            &mut self.data.vertical,
-        );
+        if toggle(ui, t, "Vertical tabs", &mut self.data.vertical) {
+            self.dirty = true;
+            self.scroll_to = true;
+        }
         self.dirty |= toggle(ui, t, "Bookmarks bar", &mut self.data.bar);
         self.dirty |= toggle(
             ui,

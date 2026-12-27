@@ -160,7 +160,7 @@ impl Browser {
         }
         let start = r.left() + 40.;
         let mut next = start;
-        if self.data.vertical && r.width() > 860. {
+        if self.data.vertical {
             ui.painter().image(
                 self.logo.id(),
                 center(pos2(start + 12., y), 25., 25.),
@@ -175,7 +175,32 @@ impl Browser {
                 t.fg,
                 125.,
             );
-            next += 131.;
+            let compact = self.data.rail_collapsed;
+            if self
+                .art
+                .button(
+                    ui,
+                    center(pos2(start + 146., y), 29., 29.),
+                    if compact {
+                        "panel-left-open"
+                    } else {
+                        "panel-left-close"
+                    },
+                    if compact {
+                        "Expand sidebar"
+                    } else {
+                        "Collapse sidebar"
+                    },
+                    17.,
+                    t.fg,
+                )
+                .clicked()
+            {
+                self.data.rail_collapsed = !compact;
+                self.dirty = true;
+                self.scroll_to = true;
+            }
+            next += 162.;
         } else {
             let n = self.tabs.len();
             if self.strip_width != r.width() as i32 {
