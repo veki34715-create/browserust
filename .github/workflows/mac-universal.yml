@@ -1,0 +1,53 @@
+name: Universal Mac installer
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full commit SHA from main to package
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release source
+        env:
+          SOURCE: ${{ inputs.revision }}
+        run: |
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$SOURCE" origin/main
+          git checkout --detach "$SOURCE"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+      - run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Build both architectures and run native tests
+        run: |
+          cargo build --release --locked
+          cargo test --release --locked
+          cargo build --release --locked --target aarch64-apple-darwin
+          lipo -create target/release/browserust target/aarch64-apple-darwin/release/browserust -output target/universal
+          lipo -verify_arch x86_64 arm64 target/universal
+          mv target/universal target/release/browserust
+      - name: Install and exercise universal package on Intel
+        run: |
+          bash packaging/package.sh
+          app=/Applications/Browserust.app
+          lipo -archs "$app/Contents/MacOS/browserust"
+          lipo -verify_arch x86_64 arm64 "$app/Contents/MacOS/browserust"
+          codesign --verify --strict --all-architectures "$app"
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          mv "dist/Browserust-$version-macOS-x86_64.pkg" "dist/Browserust-$version-macOS-universal.pkg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Browserust-macOS-universal
+          path: dist/*-macOS-universal.pkg
+          if-no-files-found: error
