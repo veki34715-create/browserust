@@ -128,6 +128,7 @@ impl Browser {
     pub fn command(&mut self, c: &Context, key: &str, shift: bool) {
         let i = self.active;
         match key {
+            "Quit" => self.ask_exit(),
             "T" if shift => self.reopen(),
             "N" if shift => self.open(String::new(), true),
             "T" => self.open(String::new(), self.tabs[i].private),

@@ -1,6 +1,6 @@
 [package]
 name = "browserust"
-version = "1.2.0"
+version = "2.0.0"
 license = "MIT"
 edition = "2024"
 description = "Local-first desktop browser"
@@ -10,6 +10,9 @@ repository = "https://github.com/veki34715-create/browserust"
 screenshots = []
 
 [dependencies]
+notify = { version = "8.2", default-features = false, features = ["macos_kqueue"] }
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+sha2 = "0.10"
 argon2 = { version = "0.5.3", features = ["zeroize"] }
 chacha20poly1305 = "0.10.1"
 zeroize = { version = "1.8", features = ["derive"] }
@@ -47,5 +50,5 @@ windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }
 objc2 = "0.6"
 objc2-web-kit = {version="0.3",default-features=false,features=["WKContentRuleListStore","WKContentRuleList","WKUserContentController","block2"]}
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSString","NSObject"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication","NSMenu","NSMenuItem","NSEvent"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSString","NSObject","NSAppleEventManager","NSAppleEventDescriptor","objc2-core-services","NSBundle","NSURL","NSError"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication","NSMenu","NSMenuItem","NSEvent","NSWorkspace","block2"] }

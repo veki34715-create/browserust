@@ -65,8 +65,13 @@ fn serve(mut stream: std::net::TcpStream) -> std::io::Result<()> {
     } else {
         String::new()
     };
+    let check = if path == "/start" || path == "/private" {
+        r#"<script>document.addEventListener('DOMContentLoaded',()=>{const hasStyle=Array.from(document.querySelectorAll('style')).some(s=>s.textContent.includes('text-underline-offset'));if(hasStyle!==(location.pathname==='/start'))document.title='Extension isolation error';})</script>"#
+    } else {
+        ""
+    };
     let body = format!(
-        "<!doctype html><meta charset=utf-8><title>Browserust {title}</title>{script}<h1>{title}</h1><a href='/next'>Continue</a>"
+        "<!doctype html><meta charset=utf-8><title>Browserust {title}</title>{script}{check}<h1>{title}</h1><a href='/next'>Continue</a>"
     );
     write!(
         stream,

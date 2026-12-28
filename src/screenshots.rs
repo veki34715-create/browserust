@@ -17,6 +17,10 @@ const VIEWS: &[(&str, f32, f32)] = &[
     ("address", 1180., 660.),
     ("split", 1360., 790.),
     ("privacy", 1160., 735.),
+    ("extensions", 1300., 830.),
+    ("review", 1300., 830.),
+    ("restore", 1280., 820.),
+    ("quit", 1280., 820.),
     ("themes", 1280., 850.),
     ("vault", 1280., 820.),
     ("protection", 1280., 820.),
@@ -55,6 +59,9 @@ pub fn enabled() -> bool {
 }
 impl Browser {
     fn scene_fixture(&mut self, c: &Context, key: &str) {
+        self.data.previous.clear();
+        self.exit = Default::default();
+        self.addons = Default::default();
         self.tabs.clear();
         self.active = 0;
         self.data = Profile::default();
@@ -113,6 +120,19 @@ impl Browser {
                 self.panel(Panel::Groups);
             }
             "privacy" => self.panel(Panel::Privacy),
+            "extensions" | "review" => {
+                self.panel(Panel::Extensions);
+                if key == "review" {
+                    self.addons.sample();
+                }
+            }
+            "restore" => self.data.previous = defaults().into_iter().map(|p| p.url).collect(),
+            "quit" => {
+                for p in defaults() {
+                    self.open(p.url, false);
+                }
+                self.ask_exit();
+            }
             "themes" => self.panel(Panel::Themes),
             "protection" => self.panel(Panel::Protection),
             "vault" => self.panel(Panel::Vault),

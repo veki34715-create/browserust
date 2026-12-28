@@ -146,6 +146,7 @@ impl Browser {
         let (glyph, title) = match self.panel {
             Panel::Menu => ("compass", "Browserust"),
             Panel::Themes => ("palette", "Theme designer"),
+            Panel::Extensions => ("puzzle", "Extensions"),
             Panel::Protection => ("shield-check", "Ad blocker"),
             Panel::Vault => ("lock-keyhole", "Password vault"),
             Panel::Bookmarks => ("star", "Bookmarks"),
@@ -229,6 +230,7 @@ impl Browser {
                 match self.panel {
                     Panel::Menu => self.menu(ui),
                     Panel::Themes => self.theme_designer(ui),
+                    Panel::Extensions => self.extensions_panel(ui),
                     Panel::Protection => self.protection_panel(ui),
                     Panel::Vault => self.vault_panel(ui),
                     Panel::Groups => self.group_list(ui),
@@ -385,6 +387,7 @@ impl Browser {
         ui.separator();
         for (glyph, name, key, p) in [
             ("layers", "Tab groups", "", Panel::Groups),
+            ("puzzle", "Extensions", "", Panel::Extensions),
             ("lock-keyhole", "Password vault", "", Panel::Vault),
             ("star", "Bookmarks", "Ctrl+Shift+O", Panel::Bookmarks),
             ("history", "History", "Ctrl+H", Panel::History),
@@ -740,6 +743,7 @@ impl Browser {
                 Panel::Engines,
             ),
             ("palette", "Appearance and shortcuts", "", Panel::Customize),
+            ("puzzle", "Extensions", "", Panel::Extensions),
             ("shield-check", "Privacy and site data", "", Panel::Privacy),
             ("lock-keyhole", "Password vault", "", Panel::Vault),
         ] {
@@ -749,6 +753,8 @@ impl Browser {
             }
         }
         ui.separator();
+        self.default_browser(ui);
+        ui.separator();
         section(ui, "Startup and home");
         self.dirty |= toggle(
             ui,
@@ -756,7 +762,10 @@ impl Browser {
             "Restore regular tabs on startup",
             &mut self.data.restore,
         );
-        hint(ui, "Pinned pages always reopen.");
+        hint(
+            ui,
+            "On exit, choose what to keep. With automatic restore off, saved pages appear in a restore prompt. Pins reopen automatically.",
+        );
         ui.add_space(3.);
         let save = ui
             .horizontal(|ui| {
@@ -934,29 +943,6 @@ impl Browser {
             ui,
             "Unloading keeps the address but stops playback and discards unsaved work.",
         );
-        #[cfg(windows)]
-        {
-            ui.separator();
-            section(ui, "Extensions");
-            if toggle(ui, t, "Load unpacked extensions", &mut self.data.extensions) {
-                self.dirty = true;
-                if self.data.extensions
-                    && std::fs::create_dir_all(self.root.join("Extensions")).is_err()
-                {
-                    self.data.extensions = false;
-                    self.flash("Cannot create the extensions folder")
-                }
-            }
-            hint(
-                ui,
-                "Experimental. Restart to apply. Uses separate site storage. Only load trusted extensions. They can read page data.",
-            );
-            if self.data.extensions && self.row(ui, "copy", "Copy extension directory", "") {
-                ui.ctx()
-                    .copy_text(self.root.join("Extensions").display().to_string());
-                self.flash("Path copied")
-            }
-        }
         ui.separator();
         if self.row(
             ui,
@@ -968,6 +954,30 @@ impl Browser {
                 "https://github.com/veki34715-create/browserust/releases".into(),
                 self.tabs[self.active].private,
             )
+        }
+    }
+    #[cfg(windows)]
+    pub fn unpacked_extensions(&mut self, ui: &mut Ui) {
+        let t = self.theme();
+        ui.separator();
+        section(ui, "WebView2 developer mode");
+        if toggle(ui, t, "Load unpacked extensions", &mut self.data.extensions) {
+            self.dirty = true;
+            if self.data.extensions
+                && std::fs::create_dir_all(self.root.join("Extensions")).is_err()
+            {
+                self.data.extensions = false;
+                self.flash("Cannot create the extensions folder")
+            }
+        }
+        hint(
+            ui,
+            "Experimental. Restart to apply. Uses separate site storage. Only load trusted extensions. They can read page data.",
+        );
+        if self.data.extensions && self.row(ui, "copy", "Copy extension directory", "") {
+            ui.ctx()
+                .copy_text(self.root.join("Extensions").display().to_string());
+            self.flash("Path copied")
         }
     }
     fn privacy(&mut self, ui: &mut Ui) {

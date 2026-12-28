@@ -148,6 +148,14 @@ impl Browser {
                     }
                     r.min.y += self.show_suggestions(ui, field, r);
                 }
+                if !self.data.previous.is_empty()
+                    && !self.tabs[self.active].private
+                    && self.panel == Panel::Web
+                    && !self.suggest
+                {
+                    self.resume_strip(ui, Rect::from_min_size(r.min, vec2(r.width(), 40.)));
+                    r.min.y += 40.;
+                }
                 if self.data.bar {
                     let area = Rect::from_min_size(r.min, vec2(r.width(), 32.));
                     self.bookmark_bar(ui, area);
@@ -375,6 +383,7 @@ impl Browser {
                 },
                 Panel::Protection,
             ),
+            ("puzzle", "Extensions", Panel::Extensions),
             ("history", "History  Ctrl+H", Panel::History),
             ("book-open", "Reading list", Panel::Reading),
             ("settings", "Settings", Panel::Settings),

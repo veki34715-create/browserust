@@ -1,0 +1,7 @@
+article :is(p, li, blockquote) {
+  font-size: 19px !important;
+  line-height: 1.8 !important;
+  max-width: 70ch !important;
+  letter-spacing: 0.01em !important;
+}
+article p { margin-block: 1em !important; }

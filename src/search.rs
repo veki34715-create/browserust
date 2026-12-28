@@ -98,9 +98,15 @@ fn relevant(name: &str, url: &str, words: &[&str]) -> bool {
     let url = url.to_lowercase();
     words.iter().all(|w| name.contains(w) || url.contains(w))
 }
-fn commands() -> [(&'static str, &'static str, &'static str, Target); 22] {
+fn commands() -> [(&'static str, &'static str, &'static str, Target); 23] {
     [
         ("New tab", "Ctrl+T", "plus", Target::Action("T", false)),
+        (
+            "Extensions",
+            "Install add-ons and manage access",
+            "puzzle",
+            Target::Panel(Panel::Extensions),
+        ),
         (
             "Password vault",
             "Encrypted on this device",

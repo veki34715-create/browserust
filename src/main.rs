@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod actions;
+mod addons;
 mod art;
 mod blocker;
 mod groups;
@@ -17,8 +18,10 @@ mod scenes;
 #[cfg(feature = "screenshots")]
 mod screenshots;
 mod search;
+mod session;
 mod smoke;
 mod split;
+mod system;
 mod tabs;
 mod themes;
 mod ui;
@@ -39,6 +42,7 @@ use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder}
 struct Tab {
     id: u64,
     generation: u64,
+    revision: u64,
     bounds: Option<(i32, i32, u32, u32)>,
     url: String,
     title: String,
@@ -113,8 +117,12 @@ enum Panel {
     Clear,
     TabTools,
     Engines,
+    Extensions,
 }
 struct Browser {
+    exit: session::Exit,
+    incoming: Option<system::Incoming>,
+    addons: addons::Manager,
     blocker: blocker::Blocker,
     rules_input: String,
     designer: themes::Designer,
@@ -212,6 +220,9 @@ impl Browser {
         );
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let mut b = Self {
+            exit: Default::default(),
+            incoming: None,
+            addons: addons::Manager::load(&root, &data, smoke),
             blocker: blocker::Blocker::new(&data.protection, &root, ctx, smoke),
             rules_input: String::new(),
             designer: Default::default(),
@@ -288,21 +299,14 @@ impl Browser {
                 b.tabs[b.active].pinned = true;
             }
             if b.data.restore {
-                for s in b
-                    .data
-                    .session
-                    .clone()
-                    .into_iter()
-                    .filter(|s| allowed(s))
-                    .take(100)
-                {
+                for s in b.data.session.clone().into_iter().filter(|s| allowed(s)) {
                     b.open(s, false)
                 }
             }
             if !b.tabs.is_empty() {
                 b.select(b.data.selected.min(b.tabs.len() - 1));
             }
-            for s in std::env::args().skip(1).filter(|s| allowed(s)) {
+            for s in system::arguments() {
                 b.open(s, false)
             }
             if b.tabs.is_empty() {
@@ -582,6 +586,7 @@ impl Browser {
             }
             self.next += 1;
             t.generation = self.next;
+            t.revision = self.addons.revision;
             let id = t.generation;
             let send = || {
                 let tx = self.tx.clone();
@@ -626,6 +631,11 @@ impl Browser {
                 .with_on_page_load_handler(move |e, s| {
                     page(Event::Page(s, matches!(e, PageLoadEvent::Finished)))
                 });
+            let builder = if !t.private && !self.data.disable_scripts {
+                self.addons.attach(builder)
+            } else {
+                builder
+            };
             let builder = if self.data.deny_permissions {
                 builder.with_permission_handler(|_| wry::PermissionResponse::Deny)
             } else {
@@ -839,11 +849,25 @@ impl eframe::App for Browser {
                 ctx.request_repaint_after(Duration::from_millis(ms));
             }
         }
+        if self.exit.done {
+            return;
+        }
+        let testing = self.smoke.is_some();
+        #[cfg(feature = "screenshots")]
+        let testing = testing || screenshots::enabled() || screenshots::resources();
+        if !testing && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.ask_exit();
+        }
         self.wall_tick(ctx);
         #[cfg(feature = "screenshots")]
         if screenshots::enabled() {
             self.screenshot_step(ctx);
-            self.draw(ctx);
+            if self.exit.asking {
+                self.exit_screen(ctx)
+            } else {
+                self.draw(ctx);
+            }
             return;
         }
         #[cfg(target_os = "macos")]
@@ -855,6 +879,14 @@ impl eframe::App for Browser {
             while let Some((key, shift)) = self.menu.as_ref().and_then(mac::AppMenu::take) {
                 self.command(ctx, key, shift)
             }
+        }
+        if self.exit.asking {
+            self.display(frame, ctx, Rect::ZERO);
+            self.exit_screen(ctx);
+            return;
+        }
+        if !testing {
+            self.accept_links(ctx);
         }
         self.events(ctx);
         if let Err(error) = self
@@ -884,7 +916,9 @@ impl eframe::App for Browser {
         self.persist_changes(ctx);
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        self.save_profile()
+        if !self.exit.done {
+            self.save_profile()
+        }
     }
 }
 fn icon() -> IconData {
@@ -920,6 +954,18 @@ fn main() -> eframe::Result {
                 .to_owned()
         });
     std::fs::create_dir_all(root.join("web")).unwrap();
+    let incoming = if tmp.is_none() {
+        let Some(incoming) =
+            system::Incoming::claim(&root).expect("Could not access Browserust profile")
+        else {
+            return Ok(());
+        };
+        Some(incoming)
+    } else {
+        None
+    };
+    #[cfg(target_os = "macos")]
+    let _events = mac::listen();
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_icon(icon())
@@ -932,7 +978,14 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Browserust",
         options,
-        Box::new(move |cc| Ok(Box::new(Browser::new(&cc.egui_ctx, root, smoke)))),
+        Box::new(move |cc| {
+            let mut b = Browser::new(&cc.egui_ctx, root, smoke);
+            if let Some(mut links) = incoming {
+                links.watch(&cc.egui_ctx);
+                b.incoming = Some(links);
+            }
+            Ok(Box::new(b))
+        }),
     )?;
     if smoke {
         drop(tmp);

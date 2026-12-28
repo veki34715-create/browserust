@@ -446,6 +446,7 @@ fn all_drawers_and_both_themes_have_icons_at_minimum_size() {
             Panel::Privacy,
             Panel::Clear,
             Panel::Vault,
+            Panel::Extensions,
             Panel::Protection,
             Panel::Themes,
             Panel::Customize,

@@ -90,6 +90,9 @@ pub fn defaults() -> Vec<Link> {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub previous: Vec<String>,
+    pub previous_index: usize,
+    pub installed: Vec<crate::addons::Item>,
     pub themes: crate::themes::Library,
     pub protection: crate::blocker::Protection,
     pub keep_running: bool,
@@ -161,6 +164,7 @@ impl Profile {
             &mut self.bookmarks,
             &mut self.history,
             &mut self.session,
+            &mut self.previous,
             &mut self.reading,
             &mut self.pins,
         ] {

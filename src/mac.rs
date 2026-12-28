@@ -47,6 +47,12 @@ define_class!(
     #[ivars = State]
     struct MenuTarget;
     impl MenuTarget {
+        #[unsafe(method(browserustQuit:))]
+        fn request_quit(&self,_sender:&NSMenuItem) {
+            let state=self.ivars();
+            let _=state.tx.send(("Quit",false));
+            state.ctx.request_repaint();
+        }
         #[unsafe(method(browserustCommand:))]
         fn invoke(&self, sender: &NSMenuItem) {
             if let Some(&(_,_,_,shift,key)) = ITEMS.get(sender.tag() as usize) {
@@ -74,6 +80,18 @@ impl AppMenu {
         });
         // SAFETY: NSObject init on the freshly allocated, initialized subclass.
         let target: Retained<MenuTarget> = unsafe { msg_send![super(this), init] };
+        if let Some(app) = menu.itemAtIndex(0).and_then(|i| i.submenu()) {
+            for i in 0..app.numberOfItems() {
+                if let Some(item) = app.itemAtIndex(i)
+                    && item.action() == Some(sel!(terminate:))
+                {
+                    unsafe {
+                        item.setTarget(Some(&target));
+                        item.setAction(Some(sel!(browserustQuit:)));
+                    }
+                }
+            }
+        }
         let mut go = None;
         for group in ["File", "View", "Go"] {
             let item = NSMenuItem::new(mtm);
@@ -123,4 +141,80 @@ impl AppMenu {
     pub fn test_back(&self) {
         self.go.performActionForItemAtIndex(0)
     }
+}
+
+use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager, NSBundle, NSError};
+use std::sync::Mutex;
+static LINKS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static WAKE: Mutex<Option<Context>> = Mutex::new(None);
+static MESSAGE: Mutex<Option<&'static str>> = Mutex::new(None);
+
+define_class!(
+    #[unsafe(super=NSObject)]
+    #[thread_kind=MainThreadOnly]
+    #[ivars=()]
+    pub struct LinkTarget;
+    impl LinkTarget {
+        #[unsafe(method(browserustURL:reply:))]
+        fn open_link(&self,event:&NSAppleEventDescriptor,_reply:*mut NSAppleEventDescriptor){
+            if let Some(s)=event.paramDescriptorForKeyword(u32::from_be_bytes(*b"----")).and_then(|d|d.stringValue()){
+                let url=s.to_string();
+                if super::allowed(&url) && url.len()<=65536 {
+                    LINKS.lock().unwrap().push(url);
+                    if let Some(ctx)=WAKE.lock().unwrap().as_ref(){ctx.request_repaint();}
+                }
+            }
+        }
+    }
+);
+pub fn listen() -> Retained<LinkTarget> {
+    let mtm = MainThreadMarker::new().unwrap();
+    let this = LinkTarget::alloc(mtm).set_ivars(());
+    let target: Retained<LinkTarget> = unsafe { msg_send![super(this), init] };
+    let id = u32::from_be_bytes(*b"GURL");
+    // Install before launching the event loop so a cold-start URL is retained.
+    unsafe {
+        NSAppleEventManager::sharedAppleEventManager()
+            .setEventHandler_andSelector_forEventClass_andEventID(
+                &target,
+                sel!(browserustURL:reply:),
+                id,
+                id,
+            )
+    };
+    target
+}
+pub fn take_links(c: &Context) -> Vec<String> {
+    WAKE.lock().unwrap().get_or_insert_with(|| c.clone());
+    std::mem::take(&mut *LINKS.lock().unwrap())
+}
+pub fn status() -> Option<&'static str> {
+    *MESSAGE.lock().unwrap()
+}
+pub fn make_default(c: &Context) {
+    if objc2::available!(macos = 12.0) {
+        set_scheme(c.clone(), "https");
+    } else {
+        *MESSAGE.lock().unwrap() = Some("Choose Browserust under General in System Preferences.");
+    }
+}
+fn set_scheme(c: Context, scheme: &'static str) {
+    let done = block2::RcBlock::new(move |err: *mut NSError| {
+        if err.is_null() && scheme == "https" {
+            set_scheme(c.clone(), "http");
+            return;
+        }
+        *MESSAGE.lock().unwrap() = Some(if err.is_null() {
+            "Browserust is the default web browser."
+        } else {
+            "Choose Browserust under Default web browser in System Settings."
+        });
+        c.request_repaint();
+    });
+    objc2_app_kit::NSWorkspace::sharedWorkspace()
+        .setDefaultApplicationAtURL_toOpenURLsWithScheme_completionHandler(
+            &NSBundle::mainBundle().bundleURL(),
+            &NSString::from_str(scheme),
+            Some(&done),
+        );
 }

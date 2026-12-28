@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Still",
+  "version": "1.0",
+  "description": "Reduce transitions, animation and smooth scrolling.",
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_end"
+    }
+  ]
+}

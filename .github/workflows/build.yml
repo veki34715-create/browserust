@@ -35,6 +35,10 @@ jobs:
           $installer = Get-ChildItem dist/*.exe
           $setup = Start-Process $installer.FullName -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
           if ($setup.ExitCode) { throw 'Setup failed' }
+          $associations = Get-ItemProperty 'HKCU:\Software\Clients\StartMenuInternet\Browserust\Capabilities\URLAssociations'
+          if ($associations.http -ne 'Browserust.URL' -or $associations.https -ne 'Browserust.URL') { throw 'Missing web associations' }
+          $open = (Get-Item 'HKCU:\Software\Classes\Browserust.URL\shell\open\command').GetValue('')
+          if ($open -ne ('"' + $env:LOCALAPPDATA + '\Programs\Browserust\browserust.exe" -- "%1"')) { throw "Invalid registration $open" }
           Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z -OutFile mesa.7z
           if ((Get-FileHash mesa.7z).Hash -ne '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c') { throw 'Mesa checksum mismatch' }
           7z e mesa.7z 'x64/*.dll' "-o$env:LOCALAPPDATA\Programs\Browserust" -y
