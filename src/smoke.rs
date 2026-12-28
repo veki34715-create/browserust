@@ -46,7 +46,7 @@ fn serve(mut stream: std::net::TcpStream) -> std::io::Result<()> {
         );
     }
     let title = match path {
-        "/start" => "Start",
+        "/start" | "/bench" => "Start",
         "/next" if has_cookie => "Next",
         "/private" if !has_cookie => "Isolated",
         "/wake" if has_cookie => "Restored",
@@ -66,12 +66,13 @@ fn serve(mut stream: std::net::TcpStream) -> std::io::Result<()> {
         String::new()
     };
     let check = if path == "/start" || path == "/private" {
-        r#"<script>document.addEventListener('DOMContentLoaded',()=>{const hasStyle=Array.from(document.querySelectorAll('style')).some(s=>s.textContent.includes('text-underline-offset'));if(hasStyle!==(location.pathname==='/start'))document.title='Extension isolation error';})</script>"#
+        r#"<script>document.addEventListener('DOMContentLoaded',()=>{const hasStyle=Array.from(document.querySelectorAll('style')).some(s=>s.textContent.includes('text-underline-offset'));const hasMeter=!!document.querySelector('div[aria-hidden="true"]');const expected=location.pathname==='/start';document.title=hasStyle===expected&&hasMeter===expected?document.title.replace('Checking ',''):'Extension isolation error';})</script>"#
     } else {
         ""
     };
+    let pending = if check.is_empty() { "" } else { "Checking " };
     let body = format!(
-        "<!doctype html><meta charset=utf-8><title>Browserust {title}</title>{script}{check}<h1>{title}</h1><a href='/next'>Continue</a>"
+        "<!doctype html><meta charset=utf-8><title>{pending}Browserust {title}</title>{script}{check}<h1>{title}</h1><a href='/next'>Continue</a>"
     );
     write!(
         stream,
@@ -281,7 +282,7 @@ impl Browser {
             18 if self.blocker.ready() => self.go(&format!("{origin}/probe-exempt")),
             19 if ready("Allowed", "probe-exempt") => {
                 println!(
-                    "Browserust engine, navigation, storage isolation, split view, unload, restore, resume and content filter checks passed."
+                    "Browserust engine, navigation, extension scripts, private isolation, split view, unload, restore, resume and content filter checks passed."
                 );
                 finish(0);
                 return;

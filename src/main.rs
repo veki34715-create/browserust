@@ -11,6 +11,7 @@ mod interaction;
 mod mac;
 mod memory;
 mod panels;
+mod personal;
 mod platform;
 mod profile;
 mod protection;
@@ -106,6 +107,7 @@ enum Panel {
     Menu,
     Tabs,
     Customize,
+    Personal,
     Shortcut,
     Reading,
     Info,
@@ -120,6 +122,9 @@ enum Panel {
     Extensions,
 }
 struct Browser {
+    style_key: Option<(art::Theme, bool, bool)>,
+    photos: personal::Photos,
+    release_art: Option<Instant>,
     exit: session::Exit,
     incoming: Option<system::Incoming>,
     addons: addons::Manager,
@@ -220,6 +225,9 @@ impl Browser {
         );
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let mut b = Self {
+            style_key: None,
+            photos: Default::default(),
+            release_art: None,
             exit: Default::default(),
             incoming: None,
             addons: addons::Manager::load(&root, &data, smoke),
@@ -299,7 +307,10 @@ impl Browser {
                 b.tabs[b.active].pinned = true;
             }
             if b.data.restore {
-                for s in b.data.session.clone().into_iter().filter(|s| allowed(s)) {
+                for s in std::mem::take(&mut b.data.session)
+                    .into_iter()
+                    .filter(|s| allowed(s))
+                {
                     b.open(s, false)
                 }
             }
@@ -576,6 +587,18 @@ impl Browser {
             position: wry::dpi::PhysicalPosition::new(x, y).into(),
             size: wry::dpi::PhysicalSize::new(w, h).into(),
         };
+        // Borrow a live regular environment only at webview creation. Holding
+        // one permanently would keep the browser process alive on a blank tab.
+        #[cfg(windows)]
+        let reuse = if self.tabs[index].view.is_none() && !self.tabs[index].private && !self.ext {
+            use wry::WebViewExtWindows;
+            self.tabs
+                .iter()
+                .filter(|t| !t.private && !t.failed)
+                .find_map(|t| t.view.as_ref().map(|v| v.environment()))
+        } else {
+            None
+        };
         let t = &mut self.tabs[index];
         if w == 0 || h == 0 || t.url.is_empty() || t.failed {
             return;
@@ -655,6 +678,11 @@ impl Browser {
             #[cfg(windows)]
             let builder = {
                 use wry::WebViewBuilderExtWindows;
+                let builder = if let Some(env) = reuse {
+                    builder.with_environment(env)
+                } else {
+                    builder
+                };
                 // Keep system phishing protection available and request no background reporting.
                 builder.with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI --disable-breakpad --disable-sync --no-first-run --disable-domain-reliability --disable-component-extensions-with-background-pages")
             };
@@ -842,9 +870,9 @@ impl eframe::App for Browser {
                 let ms = if self.gtk_idle < 4 {
                     16
                 } else if !self.tabs[self.active].visible {
-                    180
+                    240
                 } else {
-                    42
+                    60
                 };
                 ctx.request_repaint_after(Duration::from_millis(ms));
             }
@@ -899,17 +927,28 @@ impl eframe::App for Browser {
         if screenshots::resources() {
             self.resource_step(ctx)
         }
-        let rect = self.draw(ctx);
+        let hidden = !testing && ctx.input(|i| i.viewport().minimized == Some(true));
+        let rect = if hidden { Rect::ZERO } else { self.draw(ctx) };
         self.vault_tick(ctx);
         if self.dirty || (!self.suggest && self.home_input.is_empty()) {
             self.matches = None;
         }
-        if self.data.economy && self.panel != Panel::Vault && !self.tabs[self.active].url.is_empty()
-        {
-            self.art.clear_wall();
-            if self.panel != Panel::Customize {
-                self.art.thumbs.clear();
+        if hidden || (self.panel != Panel::Vault && !self.tabs[self.active].url.is_empty()) {
+            if self.art.wall.is_some() || self.art.wall_loading() || !self.photos.cache.is_empty() {
+                let elapsed = self.release_art.get_or_insert_with(Instant::now).elapsed();
+                let grace = Duration::from_secs(2);
+                if hidden || self.data.economy || elapsed >= grace {
+                    self.art.clear_wall();
+                    self.photos.cache.clear();
+                } else {
+                    ctx.request_repaint_after(grace - elapsed);
+                }
             }
+        } else {
+            self.release_art = None;
+        }
+        if hidden || self.panel != Panel::Customize {
+            self.art.thumbs.clear();
         }
         self.display(frame, ctx, rect);
         self.manage_memory(ctx);
@@ -937,13 +976,19 @@ fn main() -> eframe::Result {
             (*(error as *mut x11_dl::xlib::XErrorEvent)).error_code == 170
         }));
     }
-    let smoke = std::env::args().any(|a| a == "--smoke-test");
+    let smoke = std::env::args()
+        .take_while(|a| a != "--")
+        .any(|a| a == "--smoke-test");
     #[cfg(feature = "screenshots")]
     let preview = screenshots::enabled() || screenshots::resources();
     #[cfg(not(feature = "screenshots"))]
     let preview = false;
-    let tmp = (smoke || preview || std::env::args().any(|a| a == "--temporary-profile"))
-        .then(|| tempfile::tempdir().unwrap());
+    let tmp = (smoke
+        || preview
+        || std::env::args()
+            .take_while(|a| a != "--")
+            .any(|a| a == "--temporary-profile"))
+    .then(|| tempfile::tempdir().unwrap());
     let root = tmp
         .as_ref()
         .map(|t| t.path().to_owned())

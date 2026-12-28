@@ -3,6 +3,26 @@
 use super::*;
 use egui::Event as Input;
 
+#[test]
+fn exit_cancel_save_and_restore_with_pointer() {
+    let mut s = Shell::new();
+    s.b.go("https://session.example/");
+    s.b.ask_exit();
+    s.settle();
+    s.press(Key::Escape, Modifiers::NONE);
+    assert!(!s.b.exit.asking && !s.b.exit.done);
+    s.b.ask_exit();
+    s.settle();
+    s.click(790., 514.);
+    assert!(s.b.exit.done);
+    s.b = Browser::new(&s.ctx, s._dir.path().to_owned(), false);
+    s.settle();
+    assert_eq!(s.b.data.previous.len(), 1);
+    s.click(1130., 102.);
+    assert_eq!(s.b.tabs[s.b.active].url, "https://session.example/");
+    assert!(s.b.data.previous.is_empty());
+}
+
 struct Shell {
     ctx: Context,
     b: Browser,
@@ -39,7 +59,11 @@ impl Shell {
             ..Default::default()
         };
         let _ = self.ctx.run(input, |c| {
-            self.b.draw(c);
+            if self.b.exit.asking {
+                self.b.exit_screen(c)
+            } else {
+                self.b.draw(c);
+            }
         });
     }
     fn settle(&mut self) {
@@ -450,6 +474,7 @@ fn all_drawers_and_both_themes_have_icons_at_minimum_size() {
             Panel::Protection,
             Panel::Themes,
             Panel::Customize,
+            Panel::Personal,
             Panel::Groups,
             Panel::Bookmarks,
             Panel::Reading,

@@ -57,46 +57,50 @@ fn resize(ui: &mut Ui, r: Rect) {
 impl Browser {
     pub fn draw(&mut self, c: &Context) -> Rect {
         let t = self.theme();
-        let mut v = if self.data.light {
-            Visuals::light()
-        } else {
-            Visuals::dark()
-        };
-        v.panel_fill = t.bar;
-        v.extreme_bg_color = t.field;
-        v.override_text_color = None;
-        v.widgets.noninteractive.fg_stroke.color = t.fg;
-        v.widgets.inactive.fg_stroke.color = t.fg;
-        v.widgets.hovered.fg_stroke.color = t.fg;
-        v.widgets.active.fg_stroke.color = t.fg;
-        v.widgets.open.fg_stroke.color = t.fg;
-        v.widgets.inactive.corner_radius = CornerRadius::same(8);
-        v.widgets.hovered.corner_radius = CornerRadius::same(8);
-        v.widgets.active.corner_radius = CornerRadius::same(8);
-        v.window_corner_radius = CornerRadius::same(12);
-        v.selection.stroke = Stroke::new(1.0_f32, WHITE);
-        v.weak_text_color = Some(t.dim);
-        v.selection.bg_fill = if self.data.light {
-            rgb(0xbbd8ff)
-        } else {
-            rgb(0x415879)
-        };
-        v.widgets.inactive.weak_bg_fill = t.hover;
-        v.widgets.inactive.bg_fill = t.hover;
-        v.widgets.hovered.bg_stroke = Stroke::NONE;
-        v.widgets.hovered.weak_bg_fill = t.line;
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, t.line);
-        v.widgets.inactive.bg_stroke = Stroke::new(1_f32, t.line);
-        v.widgets.active.bg_stroke = Stroke::new(1_f32, t.accent);
-        c.set_visuals(v);
-        c.style_mut(|s| {
-            s.animation_time = if self.data.disable_motion { 0. } else { 0.12 };
-            s.spacing.button_padding = vec2(12., 7.);
-            s.spacing.item_spacing = vec2(7., 7.);
-            s.text_styles
-                .insert(TextStyle::Body, FontId::proportional(14.));
-            s.text_styles.insert(TextStyle::Button, bold(13.));
-        });
+        let key = (t, self.data.light, self.data.disable_motion);
+        if self.style_key != Some(key) {
+            self.style_key = Some(key);
+            let mut v = if self.data.light {
+                Visuals::light()
+            } else {
+                Visuals::dark()
+            };
+            v.panel_fill = t.bar;
+            v.extreme_bg_color = t.field;
+            v.override_text_color = None;
+            v.widgets.noninteractive.fg_stroke.color = t.fg;
+            v.widgets.inactive.fg_stroke.color = t.fg;
+            v.widgets.hovered.fg_stroke.color = t.fg;
+            v.widgets.active.fg_stroke.color = t.fg;
+            v.widgets.open.fg_stroke.color = t.fg;
+            v.widgets.inactive.corner_radius = CornerRadius::same(8);
+            v.widgets.hovered.corner_radius = CornerRadius::same(8);
+            v.widgets.active.corner_radius = CornerRadius::same(8);
+            v.window_corner_radius = CornerRadius::same(12);
+            v.selection.stroke = Stroke::new(1.0_f32, WHITE);
+            v.weak_text_color = Some(t.dim);
+            v.selection.bg_fill = if self.data.light {
+                rgb(0xbbd8ff)
+            } else {
+                rgb(0x415879)
+            };
+            v.widgets.inactive.weak_bg_fill = t.hover;
+            v.widgets.inactive.bg_fill = t.hover;
+            v.widgets.hovered.bg_stroke = Stroke::NONE;
+            v.widgets.hovered.weak_bg_fill = t.line;
+            v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, t.line);
+            v.widgets.inactive.bg_stroke = Stroke::new(1_f32, t.line);
+            v.widgets.active.bg_stroke = Stroke::new(1_f32, t.accent);
+            c.set_visuals(v);
+            c.style_mut(|s| {
+                s.animation_time = if self.data.disable_motion { 0. } else { 0.12 };
+                s.spacing.button_padding = vec2(12., 7.);
+                s.spacing.item_spacing = vec2(7., 7.);
+                s.text_styles
+                    .insert(TextStyle::Body, FontId::proportional(14.));
+                s.text_styles.insert(TextStyle::Button, bold(13.));
+            });
+        }
         self.keys(c);
         self.second_view = None;
         let mut page = Rect::NOTHING;
@@ -321,6 +325,9 @@ impl Browser {
             ("house", "Home", "Home"),
         ] {
             let tab = &self.tabs[self.active];
+            if key == "Home" && self.data.layout.hide_home {
+                continue;
+            }
             let available = match key {
                 "Back" => self.panel != Panel::Web || tab.can_back,
                 "Forward" => tab.can_forward,
@@ -391,6 +398,9 @@ impl Browser {
             if matches!(panel, Panel::History | Panel::Reading | Panel::Settings)
                 && !self.data.show_more_tools
             {
+                continue;
+            }
+            if self.data.layout.hidden(panel) {
                 continue;
             }
             let b = center(pos2(end - 16., y), 31., 31.);

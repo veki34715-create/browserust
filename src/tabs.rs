@@ -118,7 +118,12 @@ impl Browser {
                     },
                 );
                 if hit.clicked() {
-                    c.send_viewport_cmd(cmd)
+                    if glyph == "x" {
+                        self.ask_exit();
+                        c.request_repaint();
+                    } else {
+                        c.send_viewport_cmd(cmd)
+                    }
                 }
                 end -= 42.;
             }

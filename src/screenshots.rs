@@ -20,6 +20,8 @@ const VIEWS: &[(&str, f32, f32)] = &[
     ("extensions", 1300., 830.),
     ("review", 1300., 830.),
     ("restore", 1280., 820.),
+    ("personal", 1360., 850.),
+    ("personal-home", 1360., 850.),
     ("quit", 1280., 820.),
     ("themes", 1280., 850.),
     ("vault", 1280., 820.),
@@ -82,6 +84,18 @@ impl Browser {
             }
         };
         match key {
+            "personal" | "personal-home" => {
+                self.pick_scene(1);
+                let layout = &mut self.data.layout;
+                layout.caption = "Make time for the things you love.".into();
+                layout.alignment = -1;
+                layout.radius = 18;
+                layout.scale = -15;
+                layout.size = 6;
+                if key == "personal" {
+                    self.panel(Panel::Personal)
+                }
+            }
             "aurora" => {
                 self.pick_scene(1);
                 self.data.twelve = true;
@@ -297,7 +311,13 @@ impl Browser {
             c.request_repaint_after(duration - elapsed);
             return;
         }
-        let origin = self.capture.origin.as_ref().unwrap().start_url();
+        let origin = self
+            .capture
+            .origin
+            .as_ref()
+            .unwrap()
+            .start_url()
+            .replace("/start", "/bench");
         match step {
             0 => self.go(&origin),
             1 => {

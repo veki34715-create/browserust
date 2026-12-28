@@ -101,7 +101,16 @@ impl Browser {
         }
         let clock = private || (!self.data.hide_clock && !self.data.clean_home);
         let links = !private && !self.data.hide_links && !self.data.clean_home;
-        let m = LayoutMetrics::new(r, clock, links);
+        let mut m = LayoutMetrics::new(r, clock, links);
+        let layout = &self.data.layout;
+        if !private {
+            let travel = ((r.width() - m.field.width()) * 0.5 - 40.).max(0.);
+            m.field = m
+                .field
+                .translate(vec2(travel * layout.alignment.clamp(-1, 1) as f32, 0.));
+            m.clock *= 1. + layout.scale.clamp(-42, 10) as f32 / 100.;
+            m.tile += layout.size.clamp(-12, 14) as f32;
+        }
         let at = m.field.center();
         if private {
             let tall = r.height() > 415.;
@@ -130,12 +139,27 @@ impl Browser {
             )
         } else if clock {
             let now = Local::now();
-            let date = now.format("%A, %B %-d").to_string();
+            let date = if layout.hide_date {
+                String::new()
+            } else if layout.caption.trim().is_empty() {
+                now.format("%A, %B %-d").to_string()
+            } else {
+                layout
+                    .caption
+                    .trim()
+                    .chars()
+                    .take((m.field.width() / 14.) as usize)
+                    .collect()
+            };
             let hour = if self.data.twelve { "%-I:%M" } else { "%H:%M" };
             let digits = now.format(hour).to_string();
             let date_y = at.y - 28. - m.space * 39.;
             let time_y = date_y - m.clock * 0.68;
-            let time_font = FontId::new(m.clock, FontFamily::Name("clock".into()));
+            let time_font = if layout.bold {
+                bold(m.clock)
+            } else {
+                FontId::new(m.clock, FontFamily::Name("clock".into()))
+            };
             let label = self.data.twelve.then(|| now.format("%p").to_string());
             let shift = if label.is_some() { m.clock * 0.23 } else { 0. };
             let tpos = pos2(at.x - shift, time_y);
@@ -463,7 +487,7 @@ impl Browser {
         let p = ui.painter().clone();
         let tile_color = self.theme().tile;
         let ink = ink_on(tile_color);
-        let links = self.data.shortcuts.clone().unwrap_or_default();
+        let links = self.data.shortcuts.as_deref().unwrap_or_default();
         let count = (links.len() + 1).min(8);
         let step = ((m.field.width() - 4.) / count as f32).min(94.);
         let side = m.tile.min(step - 7.);
@@ -498,10 +522,18 @@ impl Browser {
             let tile = center(at - vec2(0., level * 3.), side, side);
             let add = i >= links.len();
             let hovered = hit.hovered() || hit.dragged();
-            glass(&p, tile, (side * 0.32) as u8, hovered, tile_color);
+            let radius =
+                (side * (0.32 + self.data.layout.radius.clamp(-32, 18) as f32 / 100.)) as u8;
+            glass(&p, tile, radius, hovered, tile_color);
             if add {
                 self.art.icon(&p, "plus", tile.center(), side * 0.46, ink)
-            } else {
+            } else if !self.photos.paint(
+                ui,
+                i,
+                &links[i].photo,
+                tile.shrink(2.),
+                radius.saturating_sub(2),
+            ) {
                 self.art
                     .mark(&p, &links[i].url, tile.center(), side * 0.52, ink)
             }
@@ -526,12 +558,15 @@ impl Browser {
                 if add {
                     self.edit_link(None)
                 } else {
-                    self.go(&links[i].url)
+                    self.go(&links[i].url.clone())
                 }
+                return;
             } else if !add && hit.secondary_clicked() {
-                self.edit_link(Some(i))
+                self.edit_link(Some(i));
+                return;
             } else if !add && hit.middle_clicked() {
-                self.background(links[i].url.clone())
+                self.background(links[i].url.clone());
+                return;
             }
             if !add
                 && (hit.dragged() || hit.drag_stopped())
@@ -556,6 +591,7 @@ impl Browser {
             let items = self.data.shortcuts.as_mut().unwrap();
             let moved = items.remove(from);
             items.insert(to, moved);
+            self.photos.cache.clear();
             self.dirty = true;
         }
     }

@@ -30,7 +30,9 @@ impl Browser {
     fn decide_exit(&mut self, keep: bool) -> bool {
         self.finish_write();
         self.snapshot_profile();
-        self.data.previous.clear();
+        if keep || self.restorable().next().is_some() {
+            self.data.previous.clear();
+        }
         self.data.session.clear();
         if keep {
             let urls: Vec<_> = self.restorable().map(|t| t.url.clone()).collect();
@@ -103,7 +105,9 @@ impl Browser {
                 };
                 ui.label(RichText::new(heading).font(bold(21.)).color(t.fg));
                 ui.add_space(4.);
-                let message = if n == 0 {
+                let message = if n == 0 && !self.data.previous.is_empty() {
+                    "Your previous session will still be available."
+                } else if n == 0 {
                     "There are no regular pages to save."
                 } else if self.data.restore {
                     "Saved tabs will reopen automatically on your next launch."

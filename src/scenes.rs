@@ -287,7 +287,12 @@ impl Browser {
         }
         if let Some(wall) = &self.art.wall {
             let p = ui.painter();
-            p.image(wall.id(), r, cover(wall.size_vec2(), r.size()), WHITE);
+            p.image(
+                wall.id(),
+                r,
+                self.data.layout.crop(cover(wall.size_vec2(), r.size())),
+                WHITE,
+            );
             let extra = self.data.dim as f32 / 100.;
             let base = if self.data.custom_wall { 0.29 } else { 0.06 };
             let shade =

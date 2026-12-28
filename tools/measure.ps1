@@ -1,9 +1,17 @@
 # PowerShell 7 on Windows. The fixture uses a temporary profile and loopback HTTP.
+param([string]$Executable, [string]$OutputCsv = 'target/measurements.csv')
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
-    cargo build --locked --release --features screenshots
-    if ($LASTEXITCODE) {throw "Build failed"}
+    if (!$Executable) {
+        cargo build --locked --release --features screenshots
+        if ($LASTEXITCODE) {throw "Build failed"}
+        $Executable='target/release/browserust.exe'
+    }
+    try {
+        $gpu = [System.Diagnostics.PerformanceCounterCategory]::new('GPU Engine')
+        $null = $gpu.ReadCategory()
+    } catch { $gpu = $null }
     function Get-BrowserustSample ([int]$RootProcessId) {
         $family = [System.Collections.Generic.HashSet[int]]::new()
         $null = $family.Add($RootProcessId)
@@ -15,7 +23,19 @@ try {
             }
         } while ($before -ne $family.Count)
         $processes = Get-Process -Id ([int[]]$family) -ErrorAction SilentlyContinue
+        $ticks=$null
+        if ($gpu) {
+            try {
+                $counters=$gpu.ReadCategory()['Running Time'].Values
+                foreach ($entry in $counters) {
+                    if ($entry.InstanceName -match '^pid_(\d+)_' -and $family.Contains([int]$Matches[1])) {
+                        $ticks += $entry.RawValue
+                    }
+                }
+            } catch { $ticks=$null }
+        }
         [pscustomobject]@{
+            GpuTicks=$ticks
             Count = $processes.Count
             Cpu = ($processes | Measure-Object -Property CPU -Sum).Sum
             PrivateMiB = [math]::Round(($processes | Measure-Object -Property PrivateMemorySize64 -Sum).Sum / 1MB,1)
@@ -24,7 +44,7 @@ try {
         }
     }
     $path = Join-Path (Get-Location) 'target\workloads.txt'
-    $test = Start-Process target/release/browserust.exe -WindowStyle Hidden -ArgumentList '--resource-check' -RedirectStandardOutput $path -PassThru
+    $test = Start-Process -FilePath $Executable -WindowStyle Hidden -ArgumentList '--resource-check' -RedirectStandardOutput $path -PassThru
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $i=0
     $results = while (!$test.WaitForExit(200)) {
@@ -33,7 +53,7 @@ try {
         if ($labels.Count -le $i) { continue }
         $label = $labels[$i]
         $i++
-        if ($test.WaitForExit(5250)) {throw 'Workload exited early'}
+        if ($test.WaitForExit(4600)) {throw 'Workload exited early'}
         $first = Get-BrowserustSample $test.Id
         if ($test.WaitForExit(5000)) {throw 'Workload ended while sampling'}
         $last = Get-BrowserustSample $test.Id
@@ -43,11 +63,14 @@ try {
             Processes = $last.Count
             PrivateMiB = $last.PrivateMiB
             SummedWorkingSetMiB = $last.WorkingSetMiB
+            GpuEngineMsPerSecond = if ($null -ne $first.GpuTicks -and $null -ne $last.GpuTicks -and $last.GpuTicks -ge $first.GpuTicks -and $last.Count -eq $first.Count) {
+                [math]::Round(($last.GpuTicks-$first.GpuTicks)/10000/($last.Time-$first.Time).TotalSeconds,3)
+            }
             CpuPercentOneCore = [math]::Round(100*($last.Cpu-$first.Cpu)/($last.Time-$first.Time).TotalSeconds,2)
         }
     }
     if ($test.ExitCode -ne 0 -or $i -ne 7) {throw 'Measurement did not complete'}
-    $results | Export-Csv -Path 'target/measurements.csv'
+    $results | Export-Csv -Path $OutputCsv
     $results | Format-Table -AutoSize
 } finally {
     if ($test -and !$test.HasExited) { $null = $test.CloseMainWindow() }

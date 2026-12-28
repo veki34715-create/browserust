@@ -174,8 +174,9 @@ impl Browser {
             }
             #[cfg(windows)]
             if !self.data.keep_running && tab.pause.ticket.is_none() {
-                if elapsed < GRACE {
-                    wait(GRACE - elapsed);
+                const PAUSE: Duration = Duration::from_secs(12);
+                if elapsed < PAUSE {
+                    wait(PAUSE - elapsed);
                 } else if audible(view) {
                     wait(GRACE);
                 } else {

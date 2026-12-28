@@ -98,7 +98,7 @@ fn relevant(name: &str, url: &str, words: &[&str]) -> bool {
     let url = url.to_lowercase();
     words.iter().all(|w| name.contains(w) || url.contains(w))
 }
-fn commands() -> [(&'static str, &'static str, &'static str, Target); 23] {
+fn commands() -> [(&'static str, &'static str, &'static str, Target); 24] {
     [
         ("New tab", "Ctrl+T", "plus", Target::Action("T", false)),
         (
@@ -154,6 +154,12 @@ fn commands() -> [(&'static str, &'static str, &'static str, Target); 23] {
             "Ctrl+Shift+T",
             "clock-arrow-up",
             Target::Action("T", true),
+        ),
+        (
+            "Layout and toolbar",
+            "Clock, tiles and wallpaper crop",
+            "sliders-horizontal",
+            Target::Panel(Panel::Personal),
         ),
         (
             "Customize start page",

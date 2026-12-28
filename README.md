@@ -2,22 +2,32 @@
 
 Browserust is a desktop browser for Windows, Linux and macOS. Its interface and application logic are written in Rust. It uses the system web engine through Wry, so a new tab can show a full start page without starting a web content process.
 
-[Download 1.2.0](https://github.com/veki34715-create/browserust/releases/tag/v1.2.0) · [Installer checks](https://github.com/veki34715-create/browserust/actions/workflows/build.yml) · [MIT license](LICENSE)
+[Download 2.0.0](https://github.com/veki34715-create/browserust/releases/tag/v2.0.0) · [Installer checks](https://github.com/veki34715-create/browserust/actions/workflows/build.yml) · [MIT license](LICENSE)
 
-![Browserust 1.2 with the Ember Coast start page](assets/preview.png)
+![Browserust 2.0 with a personalized start page](assets/preview.png)
 
 ## Install
 
 | System | Installer | Runtime |
 | --- | --- | --- |
-| Windows x64 | [Setup EXE](https://github.com/veki34715-create/browserust/releases/download/v1.2.0/Browserust-1.2.0-Windows-x64.exe) | WebView2 and OpenGL drivers |
-| Ubuntu 24.04 x64 | [Debian package](https://github.com/veki34715-create/browserust/releases/download/v1.2.0/Browserust-1.2.0-Ubuntu24-amd64.deb) | WebKitGTK 4.1 and X11 or XWayland |
-| macOS Apple Silicon | [ARM64 PKG](https://github.com/veki34715-create/browserust/releases/download/v1.2.0/Browserust-1.2.0-macOS-arm64.pkg) | WKWebView |
-| macOS Intel | [x86_64 PKG](https://github.com/veki34715-create/browserust/releases/download/v1.2.0/Browserust-1.2.0-macOS-x86_64.pkg) | WKWebView |
+| Windows x64 | [Setup EXE](https://github.com/veki34715-create/browserust/releases/download/v2.0.0/Browserust-2.0.0-Windows-x64.exe) | WebView2 and OpenGL drivers |
+| Ubuntu 24.04 x64 | [Debian package](https://github.com/veki34715-create/browserust/releases/download/v2.0.0/Browserust-2.0.0-Ubuntu24-amd64.deb) | WebKitGTK 4.1 and X11 or XWayland |
+| macOS Apple Silicon | [ARM64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.0.0/Browserust-2.0.0-macOS-arm64.pkg) | WKWebView |
+| macOS Intel | [x86_64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.0.0/Browserust-2.0.0-macOS-x86_64.pkg) | WKWebView |
 
-Close Browserust before installing an update. These installers have no verified publisher signature or Apple notarization. Windows and macOS may warn or block installation. The Mac app has an ad hoc signature. Use the [SHA-256 checksums](https://github.com/veki34715-create/browserust/releases/download/v1.2.0/SHA256SUMS.txt) to check your download.
+Close Browserust before installing an update. These installers have no verified publisher signature or Apple notarization. Windows and macOS may warn or block installation. The Mac app has an ad hoc signature. Use the [SHA-256 checksums](https://github.com/veki34715-create/browserust/releases/download/v2.0.0/SHA256SUMS.txt) to check your download.
 
-On Ubuntu, run `sudo apt install ./Browserust-1.2.0-Ubuntu24-amd64.deb` in the download folder.
+On Ubuntu, run `sudo apt install ./Browserust-2.0.0-Ubuntu24-amd64.deb` in the download folder.
+
+## Getting started with 2.0
+
+- **Default browser** — Install Browserust, then open **Settings → Set as default browser**. Confirm the change in your system settings if prompted. Choose Browserust for both HTTP and HTTPS. A link from another app opens in a regular tab in the current window or starts Browserust. Apps using an embedded viewer can ignore this choice.
+- **Extensions** — Open the puzzle button to install an included extension or [download a compatible ZIP](extensions/README.md). Check its site access before you install. Reopen existing tabs to apply changes. ZIP extensions run in regular pages only and can read or transmit data. Install only trusted packages. The manager supports Manifest V3 content scripts and styles. Browser stores, service workers and privileged extension APIs are unsupported.
+- **Session recovery** — When you close the window, choose **Save & quit**, **Close tabs & quit**, or **Cancel**. On the next launch, choose **Restore** to reopen saved page addresses or **Dismiss** to forget them. Turn on **Settings → Restore regular tabs on startup** to reopen saved tabs automatically. Private tabs, form contents, scroll positions and page navigation stacks are excluded. Pinned pages reopen separately. Closing the window with only blank or private tabs keeps an unclaimed restore offer.
+
+| Layout and toolbar | Choosing what to keep |
+| --- | --- |
+| ![Personal layout and custom clock](assets/personal.png) | ![Save or discard tabs on exit](assets/quit.png) |
 
 ## Privacy tools
 
@@ -32,7 +42,8 @@ The project has not undergone an independent security audit. An unlocked vault c
 
 - **Themes** — Under **Customize → Theme designer**, choose one of six presets, adjust 11 colors with live previews or hex values, and save named themes locally. Import or export a JSON file containing just the name and colors. Use **Reset colors** to return to the default palette.
 - **Start page** — Click **Customize** for three built-in landscapes, a plain background or your own photo. Switch scenes daily, adjust brightness, set an accent color, choose light or dark controls, or reduce motion. Click the clock to switch between 12-hour and 24-hour time.
-- **Shortcuts** — Add up to eight sites. Drag to reorder, right-click to edit, or middle-click to open a sleeping background tab. The eye button hides the clock and shortcuts.
+- **Layout and toolbar** — Adjust the wallpaper crop and zoom, move the start page controls left or right, change the clock size and weight, add a personal message, change tile size and roundness, or choose individual toolbar buttons. The menu remains available.
+- **Shortcuts** — Add up to eight sites. Right-click a tile and choose **Choose picture** to use a custom image. A small PNG copy is saved in your profile. Drag to reorder, right-click to edit, or middle-click to open a sleeping background tab. The eye button hides the clock and shortcuts.
 - **Search** — Type straight into a new tab. Pick DuckDuckGo, Google, Brave, Bing or Ecosia from the search box. Press **Ctrl+K** to find open tabs, saved groups, bookmarks, history and commands. Start a query with `>` for commands only.
 - **Tabs** — Choose the horizontal strip or a resizable vertical sidebar in **Customize**. Collapse the sidebar to icons from the title bar. Drag tabs to sort them. Right-click for pinning, duplication, unloading and bulk closing. Windows and Linux also support tab muting.
 - **Split view** — With a page open, right-click another tab and choose **Split with current tab**. Drag the divider to adjust the ratio, double-click to center it or swap sides with the arrow button. Closing the split keeps both tabs. Both pages must be in the same browsing mode.
@@ -66,21 +77,21 @@ Use the arrow keys and Enter to choose a search result. Escape dismisses the act
 
 ## Memory and startup
 
-Background tabs opened from groups, shortcuts and session restore wait until selected to create a web view. On Windows, hidden views receive a lower memory target. After 30 seconds, Browserust asks WebView2 to pause idle, silent, unpinned pages in place. Selecting the tab requests immediate resume. On supported macOS versions, WKWebView schedules inactive content. Linux uses WebKitGTK's handling of hidden views. These policies depend on the engine.
+Background tabs opened from groups, shortcuts and session restore wait until selected to create a web view. On Windows, hidden views receive a lower memory target. After 12 seconds, Browserust asks WebView2 to pause idle, silent, unpinned pages in place. Selecting the tab requests immediate resume. On supported macOS versions, WKWebView schedules inactive content. Linux uses WebKitGTK's handling of hidden views. These policies depend on the engine.
 
 Under **Settings → Memory saver**, enable **Keep 3 recent tabs ready** to unload older background pages after a 30-second grace period. You can also set an idle timeout of 5, 15 or 60 minutes. These automatic policies spare pinned pages and both sides of a split. Windows and Linux skip pages reporting audio for these timed actions. The manual unload and unload-on-switch options are more aggressive and include pinned pages.
 
-**Unloading discards playback, unsaved forms and the page's navigation stack.** Its address stays available to reload. Automatic unloading is opt-in. Pinned pages reopen on startup. Optional session restore reopens up to 100 other regular addresses. Up to 50 pins are restored.
+**Unloading discards playback, unsaved forms and the page's navigation stack.** Its address stays available to reload. Automatic unloading is opt-in. Pinned pages reopen on startup. Up to 50 pins are restored.
 
 See [the resource check](docs/performance.md) for measurements and a repeatable Windows test.
 
 ## Data and limitations
 
-Browserust keeps preferences, saved tab groups, bookmarks, reading links, up to 500 recent URLs and optional session addresses in a local JSON file. The file is unencrypted. A custom wallpaper is copied to the local profile. Use one running instance per profile to avoid competing writes. To try the app with a disposable profile, launch it with `--temporary-profile`.
+Browserust keeps preferences, saved tab groups, bookmarks, reading links, up to 500 recent URLs and optional session addresses in a local JSON file. The file is unencrypted. A custom wallpaper is copied to the local profile. Subsequent launches send links to the running profile through a local inbox. To try the app with a disposable profile, launch it with `--temporary-profile`.
 
 Private tabs request the platform's private browsing mode and skip Browserust history, bookmarks, groups, session restore and the download list. Files you download still remain on disk. Private browsing does not hide traffic from websites or network operators. Clear history and engine site data separately under **Privacy**.
 
-The platform engines contain non-Rust components. Website compatibility, permissions, pop-ups, downloads, background activity and media support vary by engine. Windows has experimental unpacked WebView2 extension support with separate site storage. Only load trusted code. Keep the system engine updated and check the release page for app updates.
+The platform engines contain non-Rust components. Website compatibility, permissions, pop-ups, downloads, background activity and media support vary by engine. Alongside the ZIP manager, Windows has experimental unpacked WebView2 extension support with separate site storage. Only load trusted code. Keep the system engine updated and check the release page for app updates.
 
 ## Build and test
 

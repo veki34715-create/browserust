@@ -115,7 +115,7 @@ pub struct Art {
     pub scene_key: Option<usize>,
     pub decoder: scenes::Decoder,
 }
-pub(super) fn decode_image(bytes: &[u8]) -> Result<ColorImage, String> {
+pub(super) fn bounded_image(bytes: &[u8]) -> Result<image::DynamicImage, String> {
     let mut r = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
@@ -124,7 +124,10 @@ pub(super) fn decode_image(bytes: &[u8]) -> Result<ColorImage, String> {
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(160 * 1024 * 1024);
     r.limits(limits);
-    let mut img = r.decode().map_err(|e| e.to_string())?;
+    r.decode().map_err(|e| e.to_string())
+}
+pub(super) fn decode_image(bytes: &[u8]) -> Result<ColorImage, String> {
+    let mut img = bounded_image(bytes)?;
     if img.width() > 2560 || img.height() > 1600 {
         img = img.thumbnail(2560, 1600)
     }
@@ -139,8 +142,21 @@ pub(super) fn texture(c: &Context, bytes: &[u8]) -> Result<TextureHandle, String
 }
 impl Art {
     pub fn new(c: &Context) -> Self {
-        let icons = texture(c, include_bytes!("../assets/glyphs.png")).unwrap();
-        let rows = icons.size_vec2().y / 64.;
+        let atlas = include_bytes!("../assets/glyphs.png");
+        let (icons, cell) = if c.pixels_per_point() <= 1.25 {
+            let raw = bounded_image(atlas).unwrap();
+            let mini = raw
+                .thumbnail_exact(raw.width() / 2, raw.height() / 2)
+                .into_rgba8();
+            let pix = ColorImage::from_rgba_unmultiplied(
+                [mini.width() as _, mini.height() as _],
+                mini.as_raw(),
+            );
+            (c.load_texture("icons", pix, TextureOptions::LINEAR), 32.)
+        } else {
+            (texture(c, atlas).unwrap(), 64.)
+        };
+        let rows = icons.size_vec2().y / cell;
         let uv = include_str!("../assets/glyphs.txt")
             .split_whitespace()
             .enumerate()
@@ -242,7 +258,7 @@ pub const UV: Rect = Rect {
     max: Pos2 { x: 1., y: 1. },
 };
 pub const ACCENTS: [u32; 5] = [0xff9868, 0x93afff, 0x7adac0, 0xc0a1ff, 0xff91b7];
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Theme {
     pub top: Color32,
     pub bar: Color32,

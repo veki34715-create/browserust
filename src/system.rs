@@ -62,9 +62,13 @@ impl Incoming {
         if let Ok(mut watcher) =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 if event.is_ok_and(|e| {
-                    e.paths
-                        .iter()
-                        .any(|p| p.extension().is_some_and(|s| s == "open"))
+                    !e.kind.is_access()
+                        && (e.kind.is_create()
+                            || e.kind.is_modify()
+                            || e.need_rescan()
+                            || e.paths
+                                .iter()
+                                .any(|p| p.extension().is_some_and(|s| s == "open")))
                 }) {
                     pending.store(true, std::sync::atomic::Ordering::Release);
                     ctx.request_repaint();
@@ -207,6 +211,21 @@ mod tests {
         let mut q = Incoming::claim(dir.path()).unwrap().unwrap();
         let c = Context::default();
         q.watch(&c);
+        assert!(q.drain(&c).is_empty());
+        assert!(Incoming::claim(dir.path()).unwrap().is_none());
+        let until = Instant::now() + Duration::from_secs(4);
+        loop {
+            let got = q.drain(&c);
+            if !got.is_empty() {
+                assert_eq!(got, [""]);
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "second launch did not wake the primary"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         forward(
             &q.dir,
             &[
@@ -216,7 +235,18 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(q.drain(&c), ["https://example.org/a?q=test&x=3"]);
+        loop {
+            let got = q.drain(&c);
+            if !got.is_empty() {
+                assert_eq!(got, ["https://example.org/a?q=test&x=3"]);
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "web link did not reach running browser"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(q.drain(&c).is_empty());
         assert_eq!(std::fs::read_dir(&q.dir).unwrap().count(), 0);
     }

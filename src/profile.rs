@@ -64,6 +64,8 @@ pub fn resolve(raw: &str, engine: usize) -> Option<String> {
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Link {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub photo: String,
     pub name: String,
     pub url: String,
 }
@@ -82,6 +84,7 @@ pub fn defaults() -> Vec<Link> {
     ]
     .into_iter()
     .map(|(name, url)| Link {
+        photo: String::new(),
         name: name.into(),
         url: url.into(),
     })
@@ -90,6 +93,7 @@ pub fn defaults() -> Vec<Link> {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub layout: crate::personal::LayoutOptions,
     pub previous: Vec<String>,
     pub previous_index: usize,
     pub installed: Vec<crate::addons::Item>,

@@ -220,15 +220,24 @@ fn parse(bytes: Vec<u8>) -> Checked<Package> {
                 "{{const style=document.createElement('style');style.textContent={css};(document.head||document.documentElement).appendChild(style);}}\n"
             );
         }
-        let has_js = !content.js.is_empty();
+        // Keep extension text out of the guard's syntax. Parse JS only after
+        // checking the top frame and matching the current site.
+        let mut js = String::new();
         for name in content.js {
-            code += &load(&name)?;
-            code += "\n;\n";
+            js += &load(&name)?;
+            js += "\n;\n";
         }
+        let compile = if js.is_empty() {
+            String::new()
+        } else {
+            code += "execute();";
+            format!(
+                "const execute=Function({});",
+                serde_json::to_string(&js).map_err(|_| bad)?
+            )
+        };
         let timing = match content.run_at.as_str() {
-            "document_start" if has_js && !code.contains("document.createElement('style')") => {
-                "run();"
-            }
+            "document_start" if code == "execute();" => "run();",
             "document_start" | "document_end" => {
                 "document.addEventListener('DOMContentLoaded',run,{once:true});"
             }
@@ -236,7 +245,7 @@ fn parse(bytes: Vec<u8>) -> Checked<Package> {
             _ => return Err("Unsupported script timing."),
         };
         script += &format!(
-            "(()=>{{if(window!==window.top||!['https:','http:'].includes(location.protocol)||!({condition}))return;const run=()=>{{\n{code}\n}};{timing}}})();\n"
+            "(()=>{{if(window!==window.top||!['https:','http:'].includes(location.protocol)||!({condition}))return;{compile}const run=()=>{{\n{code}\n}};{timing}}})();\n"
         );
         if script.len() > MAX * 2 {
             return Err(big);
@@ -278,6 +287,9 @@ impl Manager {
             }
         }
         if smoke {
+            manager
+                .scripts
+                .push(parse(CATALOG[0].2.to_vec()).expect("bundled script").script);
             manager.scripts.push(
                 parse(CATALOG[3].2.to_vec())
                     .expect("bundled extension")

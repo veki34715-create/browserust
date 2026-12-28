@@ -159,6 +159,7 @@ impl Browser {
             Panel::Tabs => ("panels-top-left", "Search tabs"),
             Panel::TabTools => ("panels-top-left", "Tab options"),
             Panel::Info => ("sliders-horizontal", "Page information"),
+            Panel::Personal => ("sliders-horizontal", "Layout and toolbar"),
             Panel::Customize => ("palette", "Customize"),
             Panel::Shortcut => ("link", "Shortcut"),
             Panel::Edit => ("pencil", "Edit bookmark"),
@@ -289,6 +290,7 @@ impl Browser {
                     }
                     Panel::TabTools => self.tab_tools(ui),
                     Panel::Settings => self.settings(ui),
+                    Panel::Personal => self.personal(ui),
                     Panel::Customize => self.custom(ui),
                     Panel::Privacy => self.privacy(ui),
                     Panel::Clear => self.clear(ui),
@@ -473,6 +475,10 @@ impl Browser {
         }
         if self.row(ui, "zap", "Cloudflare speed test", "") {
             self.open("https://speed.cloudflare.com/".into(), private)
+        }
+        if self.row(ui, "x", "Quit Browserust", "") {
+            self.ask_exit();
+            ui.ctx().request_repaint();
         }
     }
     fn tab_tools(&mut self, ui: &mut Ui) {
@@ -880,7 +886,7 @@ impl Browser {
                 #[cfg(windows)]
                 hint(
                     ui,
-                    "After 30 seconds, pause unpinned, silent pages in place. Select one to resume.",
+                    "After 12 seconds, pause unpinned, silent pages in place. Select one to resume.",
                 );
                 #[cfg(target_os = "macos")]
                 hint(
@@ -1113,6 +1119,9 @@ impl Browser {
         if self.row(ui, "palette", "Theme designer", "") {
             self.panel(Panel::Themes);
         }
+        if self.row(ui, "sliders-horizontal", "Layout and toolbar", "") {
+            self.panel(Panel::Personal);
+        }
         section(ui, "Wallpaper");
         self.gallery(ui);
         ui.separator();
@@ -1217,6 +1226,8 @@ impl Browser {
         if edit {
             section(ui, "Folder");
             field(ui, &mut self.folder, "Optional folder name");
+        } else {
+            self.photo_editor(ui);
         }
         ui.add_space(8.);
         ui.horizontal(|ui| {
@@ -1253,7 +1264,16 @@ impl Browser {
                     }
                 } else {
                     let links = self.data.shortcuts.as_mut().unwrap();
-                    let link = profile::Link { name, url };
+                    if self.photos.loading() {
+                        self.flash("Please wait for the picture to load");
+                        return;
+                    }
+                    self.photos.cache.clear();
+                    let link = profile::Link {
+                        name,
+                        url,
+                        photo: std::mem::take(&mut self.photos.draft),
+                    };
                     if let Some(i) = self.index.filter(|&i| i < links.len()) {
                         links[i] = link
                     } else if links.len() < 8 {
@@ -1269,6 +1289,7 @@ impl Browser {
             if !edit && self.index.is_some() && ui.button("Remove").clicked() {
                 let links = self.data.shortcuts.as_mut().unwrap();
                 if let Some(i) = self.index.filter(|&i| i < links.len()) {
+                    self.photos.cache.clear();
                     links.remove(i);
                 }
                 self.dirty = true;

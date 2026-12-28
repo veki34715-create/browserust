@@ -2,6 +2,26 @@
 
 Browserust can display a new tab without starting WebView2. Background tabs opened from shortcuts or a saved group store URLs until selected. A loaded page can also be explicitly unloaded. A sleeping page loses playback, form state and its navigation stack.
 
+## Windows 2.0 compared with 1.2
+
+Each pair shows **1.2 / 2.0**. Both optimized diagnostics ran on the same Windows computer with temporary profiles and a tiny loopback page. Each workload lasted 12 seconds. The sampler took two process-tree readings five seconds apart. Memory comes from the second reading. CPU is a percentage of one logical core. GPU time sums engine running-time counters for the process family in milliseconds per second. A zero is below the measurement resolution for this interval.
+
+| Workload | Processes in 2.0 | Private commit (MiB) | Sum of working sets (MiB) | CPU (%) | GPU (ms/s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Start page | 1 | 126.1 / 118.7 | 91.4 / 91.3 | 0 / 0 | 0 / 0 |
+| One local page | 7 | 277.5 / 274.3 | 405.7 / 407 | 0.31 / 1.23 | 0 / 0 |
+| One local page and 20 sleeping tabs | 7 | 277.6 / 274.8 | 406 / 407.4 | 0 / 0 | 0 / 0 |
+| Two loaded pages | 8 | 307.4 / 305.1 | 439.4 / 441.6 | 4.94 / 0.93 | 0 / 0 |
+| One page active and one idle | 8 | 305.8 / 304.2 | 441.4 / 443.9 | 0 / 0 | 0 / 0 |
+| One active after unloading the idle page | 7 | 287.1 / 286.3 | 429.2 / 433 | 0.62 / 0 | 0 / 0 |
+| Start page after unloading | 1 | 117.1 / 119.9 | 98.5 / 99.2 | 0 / 0 | 0 / 0 |
+
+Both versions kept the 20 unopened tabs without additional processes. Private commit measures allocated memory. Summed working sets may count shared pages more than once. These short, mostly idle samples vary across runs. They cannot establish GPU or battery savings under active use, predict performance on heavy sites, or rank browsers.
+
+Browserust 2.0 releases hidden start-page textures after a two-second grace period, uses a smaller icon texture on standard-density displays, skips rendering a minimized window when the OS reports that state and reuses a live regular WebView2 environment when creating another ordinary page. Windows asks eligible hidden pages to pause after 12 seconds instead of 30. The paused benchmark phase advances the inactivity clock in both builds.
+
+Across 15 returns to a paused tab in three 2.0 Windows smoke tests, the **median time from selection to a live JavaScript callback was 7.03 ms**, ranging from 6.82 to 9.20 ms. Returning to an unloaded tab took 163.55, 169.80 and 163.66 ms to receive native load and title events. These are different endpoints. The smoke fixture now includes JavaScript and CSS extensions. These local checks exclude display latency and external network delays.
+
 ## Windows 1.2 measurements
 
 The following run used one Windows machine, an optimized Browserust build with the diagnostic feature enabled and a tiny page served over loopback. The process tree includes Browserust and its WebView2 children. Each phase lasted 12 seconds. The sampler took two readings five seconds apart near the end of each phase. A zero CPU result means the measured delta rounded to zero.

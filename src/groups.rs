@@ -29,6 +29,7 @@ impl Browser {
             .iter()
             .filter(|tab| !tab.private && !tab.url.is_empty() && urls.insert(&tab.url))
             .map(|tab| profile::Link {
+                photo: String::new(),
                 name: title(tab),
                 url: tab.url.clone(),
             })

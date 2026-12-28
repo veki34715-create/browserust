@@ -400,6 +400,7 @@ impl Browser {
         self.panel(Panel::Shortcut);
         self.index = i;
         let link = i.and_then(|n| self.data.shortcuts.as_ref()?.get(n));
+        self.photos.edit(link);
         self.name = link.map(|l| l.name.clone()).unwrap_or_default();
         self.scratch = link.map(|l| l.url.clone()).unwrap_or_default();
     }
