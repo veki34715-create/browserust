@@ -20,6 +20,8 @@ The private working set counts resident memory unique to these processes. Privat
 
 Start-page CPU was 0.30% / 0.00% of one logical core. Two loaded pages measured 0.00% / 1.52%. Other CPU samples varied. No GPU engine time counter was available for the 2.1 start page. The short sampling intervals do not establish lower CPU or GPU use overall.
 
+A follow-up pair ran the two builds sequentially. Start page private working set measured 58.8 / 16.4 MiB, total working set 91.4 / 31.7 MiB, and private commit 117.9 / 17.2 MiB. One local page plus 20 deferred tabs measured 133.4 / 91.8 MiB private working set. Both runs left seven processes open for that workload.
+
 ### Switching tabs
 
 Five alternating smoke runs of each version on this machine produced the following medians.
@@ -91,7 +93,7 @@ The runs used development builds with small changes between them. They illustrat
 
 ## Reproduce
 
-On Windows with PowerShell 7, Rust, the MSVC build tools, OpenGL drivers and WebView2, run this from the repository root.
+On Windows with PowerShell 7, Rust, the MSVC build tools and WebView2, run this from the repository root.
 
 ```powershell
 ./tools/measure.ps1

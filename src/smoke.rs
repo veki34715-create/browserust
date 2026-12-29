@@ -130,6 +130,11 @@ impl Browser {
 
             c.send_viewport_cmd(ViewportCommand::Close);
         };
+        if let Some(error) = self.blocker.error() {
+            eprintln!("Content filtering failed at step {step}: {error}");
+            finish(28);
+            return;
+        }
         if tab.failed || test.started.elapsed() > Duration::from_secs(42) {
             eprintln!(
                 "Smoke test failed at step {step}, title {:?}, URL {:?}, busy {}, notice {:?}",

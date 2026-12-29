@@ -7,11 +7,16 @@ on:
 permissions:
   contents: read
 jobs:
+  apple-silicon:
+    uses: ./.github/workflows/mac-universal.yml
+    with:
+      revision: ${{ github.sha }}
+      arm_package_only: true
   build:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04, macos-15, macos-15-intel]
+        os: [windows-latest, ubuntu-24.04, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -22,12 +27,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo build --release --locked
-      - if: matrix.os != 'macos-15'
-        run: cargo test --release --locked
+      - run: cargo test --release --locked
       - if: runner.os != 'Windows'
         timeout-minutes: 3
-        env:
-          BROWSERUST_PACKAGE_ONLY: ${{ matrix.os == 'macos-15' && 'true' || 'false' }}
         run: bash packaging/package.sh
       - if: runner.os == 'Windows'
         timeout-minutes: 4

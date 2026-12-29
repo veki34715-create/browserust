@@ -17,10 +17,16 @@ fn rules_json(rules: &Rules) -> String {
         })
         .collect();
     if !rules.blocked.is_empty() {
-        list.extend(super::AD_PATHS.iter().map(|dir|json!({
-            "trigger":{"url-filter":format!("^https?://[^/?#]+/([^?#]*/)?{}",&dir[1..]),"url-filter-is-case-sensitive":true,"resource-type":["script","image","media","style-sheet"]},
-            "action":{"type":"block"}
-        })));
+        list.extend(super::AD_PATHS.iter().map(|dir| {
+            json!({
+                "trigger": {
+                    "url-filter": format!("^https?://[^?#]*{dir}"),
+                    "url-filter-is-case-sensitive": true,
+                    "resource-type": ["script","image","media","style-sheet"]
+                },
+                "action": {"type":"block"}
+            })
+        }));
     }
     if !rules.exceptions.is_empty() {
         // One final exception instead of duplicating the allowlist across
@@ -45,6 +51,7 @@ pub(super) use compiler::Engine;
 mod compiler {
     use super::{Rules, rules_json};
     use egui::Context;
+    use sha2::{Digest, Sha256};
     use std::{
         cell::Cell,
         path::{Path, PathBuf},
@@ -62,8 +69,9 @@ mod compiler {
     pub(in crate::blocker) struct Engine {
         path: PathBuf,
         queued: Option<Rules>,
-        compiling: Option<(Instant, ResultSlot)>,
-        current: Option<native::Filter>,
+        compiling: Option<(Instant, ResultSlot, [u8; 32])>,
+        current: Option<([u8; 32], native::Filter)>,
+        enabled: bool,
     }
 
     impl Engine {
@@ -73,6 +81,7 @@ mod compiler {
                 queued: Some(config),
                 compiling: None,
                 current: None,
+                enabled: false,
             }
         }
 
@@ -92,8 +101,13 @@ mod compiler {
             views: impl Iterator<Item = &'a WebView>,
         ) -> Result<(), String> {
             if let Some(rules) = self.queued.take() {
-                if rules.blocked.is_empty() {
-                    self.current = None;
+                // Switching protection back on can reuse the last compiled list.
+                // Recheck the whole policy, including any site exceptions.
+                let source = rules_json(&rules);
+                let key: [u8; 32] = Sha256::digest(source.as_bytes()).into();
+                if rules.blocked.is_empty() || self.current.as_ref().is_some_and(|(k, _)| *k == key)
+                {
+                    self.enabled = !rules.blocked.is_empty();
                     for view in views {
                         self.attach(view)?;
                     }
@@ -102,13 +116,15 @@ mod compiler {
                 std::fs::create_dir_all(&self.path)
                     .map_err(|e| format!("Could not open the content filter folder. {e}"))?;
                 let result = ResultSlot::default();
-                native::compile(&self.path, rules_json(&rules), result.clone())?;
-                self.compiling = Some((Instant::now(), result));
+                native::compile(&self.path, source, result.clone())?;
+                self.compiling = Some((Instant::now(), result, key));
             }
-            if let Some((started, slot)) = &self.compiling {
+            if let Some((started, slot, key)) = &self.compiling {
                 if let Some(result) = slot.take() {
+                    let key = *key;
                     self.compiling = None;
-                    self.current = Some(result?);
+                    self.current = Some((key, result?));
+                    self.enabled = true;
                     for view in views {
                         self.attach(view)?;
                     }
@@ -127,7 +143,12 @@ mod compiler {
         }
 
         pub(in crate::blocker) fn attach(&self, view: &WebView) -> Result<(), String> {
-            native::apply(view, self.current.as_ref())
+            let list = self
+                .current
+                .as_ref()
+                .filter(|_| self.enabled)
+                .map(|(_, filter)| filter);
+            native::apply(view, list)
         }
     }
 }
@@ -152,14 +173,16 @@ mod wk_filter {
         let text = NSString::from_str(&source);
         // All WebKit calls and the completion are on the app's main thread.
         // Retain the list before WebKit releases its borrowed callback value.
+        let store = unsafe { WKContentRuleListStore::storeWithURL(Some(&url), mtm) }
+            .ok_or("Could not open WebKit's content rule store.")?;
+        let keep_alive = store.clone();
         let done = RcBlock::new(move |list: *mut WKContentRuleList, _: *mut NSError| {
+            let _store = &keep_alive;
             let rule = unsafe { Retained::retain(list) }
                 .ok_or_else(|| "WebKit could not compile content blocking rules.".to_string());
             slot.set(Some(rule));
         });
         unsafe {
-            let store = WKContentRuleListStore::storeWithURL(Some(&url), mtm)
-                .ok_or("Could not open WebKit's content rule store.")?;
             store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
                 Some(&id),
                 Some(&text),

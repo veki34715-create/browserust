@@ -1,5 +1,13 @@
 name: Universal Mac installer
 on:
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+      arm_package_only:
+        required: true
+        type: boolean
   workflow_dispatch:
     inputs:
       revision:
