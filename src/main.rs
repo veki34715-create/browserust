@@ -30,7 +30,15 @@ mod vault;
 use actions::is_command;
 use art::*;
 
-use eframe::egui::{self, *};
+use egui::*;
+#[cfg(windows)]
+mod desktop;
+#[cfg(windows)]
+mod raster;
+#[cfg(windows)]
+type HostFrame = winit::window::Window;
+#[cfg(not(windows))]
+type HostFrame = eframe::Frame;
 use profile::*;
 use std::{
     path::PathBuf,
@@ -356,7 +364,12 @@ impl Browser {
         self.panel_stack.clear();
         self.home_focus = self.tabs[i].url.is_empty();
         self.focus_page = !self.home_focus;
-        self.tabs[i].inactive = None;
+        let target = &mut self.tabs[i];
+        target.inactive = None;
+        // Start waking the selected engine before laying out the toolbar.
+        if let Some(view) = &target.view {
+            target.pause.resume(view);
+        }
         self.scroll_to = true;
         self.suggest = false;
         self.suggestion = None;
@@ -510,12 +523,22 @@ impl Browser {
                 }
                 Event::Page(s, done) => {
                     t.busy = !done;
+                    if !done {
+                        t.pause.cancel_check();
+                    }
                     t.loading_since = (!done).then(Instant::now);
                     t.refresh_navigation();
                     if allowed(&s) {
                         t.url = s.clone();
                         if i == self.active && !self.editing {
                             self.address = s.clone()
+                        }
+                        if done
+                            && !self.data.disable_scripts
+                            && self.data.protection.enabled_for(&s)
+                            && let Some(view) = &t.view
+                        {
+                            blocker::cosmetic(view, true);
                         }
                         if !t.private && done {
                             self.data.visit(&s);
@@ -543,7 +566,7 @@ impl Browser {
         }
         self.exercise(ctx);
     }
-    fn display(&mut self, frame: &eframe::Frame, ctx: &Context, r: Rect) {
+    fn display(&mut self, frame: &HostFrame, ctx: &Context, r: Rect) {
         let show = r.is_positive();
         let other = self.partner().and_then(|i| {
             self.second_view
@@ -577,7 +600,7 @@ impl Browser {
         }
         self.display_at(frame, ctx, self.active, r);
     }
-    fn display_at(&mut self, frame: &eframe::Frame, ctx: &Context, index: usize, r: Rect) {
+    fn display_at(&mut self, frame: &HostFrame, ctx: &Context, index: usize, r: Rect) {
         let scale = ctx.pixels_per_point();
         let x = (r.left() * scale).round() as i32;
         let y = (r.top() * scale).round() as i32;
@@ -716,6 +739,7 @@ impl Browser {
                         platform::mute(&v, true);
                     }
                     t.visible = true;
+                    t.bounds = Some((x, y, w, h));
                     t.busy = true;
                     t.loading_since = Some(Instant::now());
                     if t.zoom != 100 {
@@ -839,9 +863,22 @@ impl Browser {
         }
     }
 }
+#[cfg(not(windows))]
 impl eframe::App for Browser {
+    fn update(&mut self, ctx: &Context, frame: &mut HostFrame) {
+        self.tick(ctx, frame)
+    }
     #[cfg(feature = "screenshots")]
-    fn raw_input_hook(&mut self, _: &Context, input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
+        self.filter_input(ctx, input)
+    }
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.shutdown()
+    }
+}
+impl Browser {
+    #[cfg(feature = "screenshots")]
+    fn filter_input(&mut self, _: &Context, input: &mut egui::RawInput) {
         if screenshots::enabled() {
             input.focused = true;
             input
@@ -849,7 +886,7 @@ impl eframe::App for Browser {
                 .retain(|e| matches!(e, egui::Event::Screenshot { .. }));
         }
     }
-    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+    fn tick(&mut self, ctx: &Context, frame: &HostFrame) {
         #[cfg(target_os = "linux")]
         {
             let mut work = false;
@@ -915,6 +952,13 @@ impl eframe::App for Browser {
         }
         if !testing {
             self.accept_links(ctx);
+            if self.panel != Panel::Vault
+                && let Some(file) =
+                    ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()))
+                && addons::archive(&file.to_string_lossy())
+            {
+                self.review_file(&file);
+            }
         }
         self.events(ctx);
         if let Err(error) = self
@@ -937,7 +981,7 @@ impl eframe::App for Browser {
             if self.art.wall.is_some() || self.art.wall_loading() || !self.photos.cache.is_empty() {
                 let elapsed = self.release_art.get_or_insert_with(Instant::now).elapsed();
                 let grace = Duration::from_secs(2);
-                if hidden || self.data.economy || elapsed >= grace {
+                if hidden || self.data.economy || self.data.sleep_on_switch() || elapsed >= grace {
                     self.art.clear_wall();
                     self.photos.cache.clear();
                 } else {
@@ -954,16 +998,23 @@ impl eframe::App for Browser {
         self.manage_memory(ctx);
         self.persist_changes(ctx);
     }
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+    fn shutdown(&mut self) {
         if !self.exit.done {
             self.save_profile()
         }
     }
 }
 fn icon() -> IconData {
-    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap()
+    let img = image::load_from_memory(include_bytes!("../assets/icon.png"))
+        .unwrap()
+        .into_rgba8();
+    IconData {
+        width: img.width(),
+        height: img.height(),
+        rgba: img.into_raw(),
+    }
 }
-fn main() -> eframe::Result {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     {
         // GTK child windows require the same X11 backend as the host.
@@ -1011,26 +1062,30 @@ fn main() -> eframe::Result {
     };
     #[cfg(target_os = "macos")]
     let _events = mac::listen();
-    let options = eframe::NativeOptions {
-        viewport: ViewportBuilder::default()
-            .with_icon(icon())
-            .with_active(!preview && !smoke)
-            .with_decorations(!cfg!(windows))
-            .with_inner_size([1280., 820.])
-            .with_min_inner_size([740., 480.]),
-        ..Default::default()
+    let viewport = ViewportBuilder::default()
+        .with_icon(icon())
+        .with_active(!preview && !smoke)
+        .with_decorations(!cfg!(windows))
+        .with_inner_size([1280., 820.])
+        .with_min_inner_size([740., 480.]);
+    let init = move |ctx: &Context| {
+        let mut b = Browser::new(ctx, root, smoke);
+        if let Some(mut links) = incoming {
+            links.watch(ctx);
+            b.incoming = Some(links);
+        }
+        b
     };
+    #[cfg(windows)]
+    desktop::run(viewport, init, smoke || preview)?;
+    #[cfg(not(windows))]
     eframe::run_native(
         "Browserust",
-        options,
-        Box::new(move |cc| {
-            let mut b = Browser::new(&cc.egui_ctx, root, smoke);
-            if let Some(mut links) = incoming {
-                links.watch(&cc.egui_ctx);
-                b.incoming = Some(links);
-            }
-            Ok(Box::new(b))
-        }),
+        eframe::NativeOptions {
+            viewport,
+            ..Default::default()
+        },
+        Box::new(move |cc| Ok(Box::new(init(&cc.egui_ctx)))),
     )?;
     if smoke {
         drop(tmp);

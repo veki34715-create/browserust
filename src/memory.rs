@@ -1,4 +1,4 @@
-//! Offscreen pages keep their engine state until the user chooses to unload them.
+//! Pause immediately, or release a clean hidden page after one asynchronous check.
 //! Use deadlines so idle tabs do not cause a permanent background polling loop.
 use super::*;
 
@@ -7,6 +7,8 @@ const GRACE: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub struct Pause {
+    check: Option<Receiver<bool>>,
+    protected: bool,
     // The pending completion handler checks this exact request, even if the
     // user switches away, back, then away again before WebView2 replies.
     #[cfg(windows)]
@@ -14,6 +16,9 @@ pub struct Pause {
 }
 
 impl Pause {
+    pub fn has_edits(&self) -> bool {
+        self.protected
+    }
     pub fn paused(&self) -> bool {
         #[cfg(windows)]
         return self.ticket.as_ref().is_some_and(|s| s.get() == Some(true));
@@ -21,7 +26,56 @@ impl Pause {
         false
     }
 
+    pub fn cancel_check(&mut self) {
+        self.check = None;
+        self.protected = false;
+    }
+
+    /// Only a boolean leaves the engine. A late reply cannot affect a new
+    /// selection or document because those drop the old receiver.
+    fn disposable(&mut self, view: &WebView, ctx: &Context) -> Option<bool> {
+        if self.protected {
+            return Some(false);
+        }
+        if self.check.is_none() {
+            let (tx, rx) = channel();
+            let redraw = ctx.clone();
+            let probe = r#"(() => {
+                if(document.readyState!=='complete'||document.designMode==='on')return false;
+                for(const n of document.querySelectorAll('audio,video,input,textarea,select,[contenteditable]')){
+                    if(n.isContentEditable || n.paused===false) return false;
+                    if(n.tagName==='SELECT'){
+                        if(Array.from(n.options).some(o=>o.selected!==o.defaultSelected))return false;
+                    }else if(n.tagName==='TEXTAREA'||n.tagName==='INPUT'){
+                        if(n.type!=='hidden' && (n.value!==n.defaultValue || n.checked!==n.defaultChecked))return false;
+                    }
+                }
+                return true;
+            })()"#;
+            if view
+                .evaluate_script_with_callback(probe, move |r| {
+                    let _ = tx.send(matches!(r.as_str(), "true" | "1"));
+                    redraw.request_repaint();
+                })
+                .is_err()
+            {
+                self.protected = true;
+                return Some(false);
+            }
+            self.check = Some(rx);
+        }
+        let answer = match self.check.as_ref()?.try_recv() {
+            Ok(yes) => yes,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => false,
+        };
+        self.check = None;
+        self.protected = !answer;
+        Some(answer)
+    }
+
     pub fn resume(&mut self, view: &WebView) {
+        self.cancel_check();
         #[cfg(windows)]
         if self.ticket.take().is_some() {
             use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
@@ -90,8 +144,7 @@ fn audible(view: &WebView) -> bool {
     #[cfg(target_os = "macos")]
     {
         let _ = view;
-        // WKWebView schedules inactive content itself. Only opt-in destructive
-        // modes can unload a page on macOS, where we have no audio indicator.
+        // WKWebView schedules inactive content. The switch probe also checks HTML media.
         false
     }
 }
@@ -135,6 +188,7 @@ impl Browser {
                 && !t.busy
                 && !t.visible
         };
+        let automatic = self.data.sleep_on_switch();
         let mut recent = Recent::default();
         if self.data.limit_background && !self.data.economy {
             for (i, tab) in self.tabs.iter().enumerate() {
@@ -153,6 +207,28 @@ impl Browser {
             }
             if !eligible(i, tab) {
                 continue;
+            }
+            if automatic && !tab.pause.paused() {
+                if audible(view) {
+                    wait(GRACE);
+                    continue;
+                }
+                let safe = if self.data.disable_scripts {
+                    Some(true)
+                } else {
+                    tab.pause.disposable(view, ctx)
+                };
+                match safe {
+                    Some(true) => {
+                        tab.sleep();
+                        ctx.request_repaint();
+                        continue;
+                    }
+                    None => continue,
+                    Some(false) => {} // Prefer a reversible pause for a form or editor.
+                }
+            } else if !automatic {
+                tab.pause.cancel_check();
             }
             let elapsed = tab.inactive.unwrap().elapsed();
             let overflow = self.data.limit_background && !recent.has(tab.id);
@@ -174,10 +250,7 @@ impl Browser {
             }
             #[cfg(windows)]
             if !self.data.keep_running && tab.pause.ticket.is_none() {
-                const PAUSE: Duration = Duration::from_secs(12);
-                if elapsed < PAUSE {
-                    wait(PAUSE - elapsed);
-                } else if audible(view) {
+                if audible(view) {
                     wait(GRACE);
                 } else {
                     tab.pause.request(view, ctx);
@@ -205,7 +278,23 @@ mod tests {
         }
     }
     #[test]
-    fn only_explicit_user_choices_discard_pages() {
+    fn switch_policy_preserves_explicit_choices() {
+        let mut p = Profile::default();
+        assert!(p.sleep_on_switch());
+        p.retain_background = true;
+        assert!(!p.sleep_on_switch());
+        for json in [
+            r#"{"idle_minutes":5}"#,
+            r#"{"keep_running":true}"#,
+            r#"{"limit_background":true}"#,
+            r#"{"economy":true}"#,
+        ] {
+            let p: Profile = serde_json::from_str(json).unwrap();
+            assert!(!p.sleep_on_switch());
+        }
+    }
+    #[test]
+    fn timer_only_discards_by_explicit_choice() {
         assert_eq!(deadline(0, false), None);
         assert_eq!(deadline(5, false), Some(Duration::from_secs(300)));
         assert_eq!(deadline(60, true), Some(GRACE));

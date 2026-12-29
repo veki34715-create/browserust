@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Large type",
+  "version": "1.0.0",
+  "description": "Enlarge article text and list items.",
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "css": [
+        "style.css"
+      ],
+      "run_at": "document_end"
+    }
+  ]
+}

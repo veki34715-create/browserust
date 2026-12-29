@@ -16,6 +16,12 @@ fn rules_json(rules: &Rules) -> String {
             })
         })
         .collect();
+    if !rules.blocked.is_empty() {
+        list.extend(super::AD_PATHS.iter().map(|dir|json!({
+            "trigger":{"url-filter":format!("^https?://[^/?#]+/([^?#]*/)?{}",&dir[1..]),"url-filter-is-case-sensitive":true,"resource-type":["script","image","media","style-sheet"]},
+            "action":{"type":"block"}
+        })));
+    }
     if !rules.exceptions.is_empty() {
         // One final exception instead of duplicating the allowlist across
         // every rule. Match only a top-level host, never its path or query.
@@ -38,7 +44,7 @@ pub(super) use compiler::Engine;
 #[cfg(not(windows))]
 mod compiler {
     use super::{Rules, rules_json};
-    use eframe::egui::Context;
+    use egui::Context;
     use std::{
         cell::Cell,
         path::{Path, PathBuf},
@@ -272,7 +278,10 @@ mod tests {
         );
         let json: serde_json::Value = serde_json::from_str(&rules_json(&rules)).unwrap();
         let list = json.as_array().unwrap();
-        assert_eq!(list.len(), crate::blocker::count() + 2);
+        assert_eq!(
+            list.len(),
+            crate::blocker::count() + 2 + crate::blocker::AD_PATHS.len()
+        );
         let last = list.last().unwrap();
         assert_eq!(last["action"]["type"], "ignore-previous-rules");
         assert_eq!(

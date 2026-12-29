@@ -876,6 +876,22 @@ impl Browser {
             self.flash("Background tabs unloaded")
         }
         if !self.data.economy {
+            let mut automatic = self.data.sleep_on_switch();
+            if toggle(ui, t, "Sleep on tab switch", &mut automatic) {
+                self.data.retain_background = !automatic;
+                if automatic {
+                    self.data.keep_running = false;
+                    self.data.limit_background = false;
+                    self.data.idle_minutes = 0;
+                }
+                self.dirty = true;
+            }
+            hint(
+                ui,
+                "Release inactive pages and reload on return. Pin important tabs to keep their state. Unsaved work and page history may be lost.",
+            );
+        }
+        if !self.data.economy && !self.data.sleep_on_switch() {
             #[cfg(any(windows, target_os = "macos"))]
             {
                 let mut saver = !self.data.keep_running;
@@ -886,7 +902,7 @@ impl Browser {
                 #[cfg(windows)]
                 hint(
                     ui,
-                    "After 12 seconds, pause unpinned, silent pages in place. Select one to resume.",
+                    "Immediately pause unpinned silent pages in place. Select one to resume.",
                 );
                 #[cfg(target_os = "macos")]
                 hint(
@@ -907,13 +923,18 @@ impl Browser {
                 "Unload older background pages after 30 seconds. Pinned tabs and split views stay open.",
             );
         }
-        if toggle(ui, t, "Unload on every tab switch", &mut self.data.economy) {
+        if toggle(
+            ui,
+            t,
+            "Force unload on every switch",
+            &mut self.data.economy,
+        ) {
             self.dirty = true;
             if self.data.economy {
                 self.sleep_others()
             }
         }
-        if !self.data.economy {
+        if !self.data.economy && !self.data.sleep_on_switch() {
             hint(ui, "Unload inactive, unpinned tabs after");
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
             ui.painter().rect_filled(r, 9., t.field);
@@ -1365,7 +1386,7 @@ impl Browser {
             if !self.downloads.is_empty() {
                 hint(
                     ui,
-                    "Click a download to copy its path. Removing the entry keeps the file.",
+                    "Click a download to copy its path. Choose the puzzle icon to review an extension ZIP or XPI.",
                 )
             }
         }
@@ -1454,7 +1475,8 @@ impl Browser {
                     if h.hovered() {
                         ui.painter().rect_filled(r, 7., t.hover);
                     }
-                    let w = r.width() - if bookmarks { 98. } else { 72. };
+                    let extension = p == Panel::Downloads && addons::archive(u);
+                    let w = r.width() - if bookmarks || extension { 103. } else { 72. };
                     if p == Panel::Downloads {
                         self.art
                             .icon(ui.painter(), "download", pt + vec2(15., 0.), 18., t.dim)
@@ -1489,6 +1511,21 @@ impl Browser {
                         t.dim,
                         w,
                     );
+                    if extension
+                        && self
+                            .art
+                            .button(
+                                ui,
+                                center(end - vec2(44., 0.), 24., 24.),
+                                "puzzle",
+                                "Review extension",
+                                17.,
+                                t.accent,
+                            )
+                            .clicked()
+                    {
+                        action = Some((i, 4))
+                    }
                     if bookmarks
                         && self
                             .art
@@ -1549,6 +1586,7 @@ impl Browser {
                         }
                     }
                 }
+                4 if p == Panel::Downloads => self.review_file(std::path::Path::new(&u)),
                 _ if p == Panel::Downloads => {
                     ui.ctx().copy_text(u);
                     self.flash("Download details copied")

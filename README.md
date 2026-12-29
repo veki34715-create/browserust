@@ -2,7 +2,7 @@
 
 Browserust is a desktop browser for Windows, Linux and macOS. Its interface and application logic are written in Rust. It uses the system web engine through Wry, so a new tab can show a full start page without starting a web content process.
 
-[Download 2.0.0](https://github.com/veki34715-create/browserust/releases/tag/v2.0.0) · [Installer checks](https://github.com/veki34715-create/browserust/actions/workflows/build.yml) · [MIT license](LICENSE)
+[Download 2.1.0](https://github.com/veki34715-create/browserust/releases/tag/v2.1.0) · [Installer checks](https://github.com/veki34715-create/browserust/actions/workflows/build.yml) · [MIT license](LICENSE)
 
 ![Browserust 2.0 with a personalized start page](assets/preview.png)
 
@@ -10,19 +10,19 @@ Browserust is a desktop browser for Windows, Linux and macOS. Its interface and 
 
 | System | Installer | Runtime |
 | --- | --- | --- |
-| Windows x64 | [Setup EXE](https://github.com/veki34715-create/browserust/releases/download/v2.0.0/Browserust-2.0.0-Windows-x64.exe) | WebView2 and OpenGL drivers |
-| Ubuntu 24.04 x64 | [Debian package](https://github.com/veki34715-create/browserust/releases/download/v2.0.0/Browserust-2.0.0-Ubuntu24-amd64.deb) | WebKitGTK 4.1 and X11 or XWayland |
-| macOS Apple Silicon | [ARM64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.0.0/Browserust-2.0.0-macOS-arm64.pkg) | WKWebView |
-| macOS Intel | [x86_64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.0.0/Browserust-2.0.0-macOS-x86_64.pkg) | WKWebView |
+| Windows x64 | [Setup EXE](https://github.com/veki34715-create/browserust/releases/download/v2.1.0/Browserust-2.1.0-Windows-x64.exe) | WebView2 |
+| Ubuntu 24.04 x64 | [Debian package](https://github.com/veki34715-create/browserust/releases/download/v2.1.0/Browserust-2.1.0-Ubuntu24-amd64.deb) | WebKitGTK 4.1 and X11 or XWayland |
+| macOS Apple Silicon | [ARM64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.1.0/Browserust-2.1.0-macOS-arm64.pkg) | WKWebView |
+| macOS Intel | [x86_64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.1.0/Browserust-2.1.0-macOS-x86_64.pkg) | WKWebView |
 
-Close Browserust before installing an update. These installers have no verified publisher signature or Apple notarization. Windows and macOS may warn or block installation. The Mac app has an ad hoc signature. Use the [SHA-256 checksums](https://github.com/veki34715-create/browserust/releases/download/v2.0.0/SHA256SUMS.txt) to check your download.
+Close Browserust before installing an update. These installers have no verified publisher signature or Apple notarization. Windows and macOS may warn or block installation. The Mac app has an ad hoc signature. Use the [SHA-256 checksums](https://github.com/veki34715-create/browserust/releases/download/v2.1.0/SHA256SUMS.txt) to check your download.
 
-On Ubuntu, run `sudo apt install ./Browserust-2.0.0-Ubuntu24-amd64.deb` in the download folder.
+On Ubuntu, run `sudo apt install ./Browserust-2.1.0-Ubuntu24-amd64.deb` in the download folder.
 
-## Getting started with 2.0
+## Getting started with 2.1
 
 - **Default browser** — Install Browserust, then open **Settings → Set as default browser**. Confirm the change in your system settings if prompted. Choose Browserust for both HTTP and HTTPS. A link from another app opens in a regular tab in the current window or starts Browserust. Apps using an embedded viewer can ignore this choice.
-- **Extensions** — Open the puzzle button to install an included extension or [download a compatible ZIP](extensions/README.md). Check its site access before you install. Reopen existing tabs to apply changes. ZIP extensions run in regular pages only and can read or transmit data. Install only trusted packages. The manager supports Manifest V3 content scripts and styles. Browser stores, service workers and privileged extension APIs are unsupported.
+- **Extensions** — Open the puzzle button and select **Add** in the gallery. Browserust downloads a package over HTTPS, verifies its digest and shows a site access review. Choose **Install extension** to finish. You can also paste a direct HTTPS link, choose a local ZIP or XPI, or use the puzzle icon beside a compatible file in Downloads. The four original extensions remain available offline. Review the [supported Manifest V3 features](extensions/README.md) before installing third-party code. Browserust does not install directly from Chrome or Firefox stores. Scripts and styles can read or transmit data. Only install extensions you trust. Reopen older tabs after saving your work.
 - **Session recovery** — When you close the window, choose **Save & quit**, **Close tabs & quit**, or **Cancel**. On the next launch, choose **Restore** to reopen saved page addresses or **Dismiss** to forget them. Turn on **Settings → Restore regular tabs on startup** to reopen saved tabs automatically. Private tabs, form contents, scroll positions and page navigation stacks are excluded. Pinned pages reopen separately. Closing the window with only blank or private tabs keeps an unclaimed restore offer.
 
 | Layout and toolbar | Choosing what to keep |
@@ -31,7 +31,7 @@ On Ubuntu, run `sudo apt install ./Browserust-2.0.0-Ubuntu24-amd64.deb` in the d
 
 ## Privacy tools
 
-- **Ad blocker** — Use the toolbar shield to switch filtering on or off, add blocked domains, or allow ads on a particular site. Filters run in WebView2 or WebKit and are on by default. The [bundled list](src/blocker/domains.txt) and your own rules work offline. A blocked domain includes its subdomains. A site exception applies to the exact top-level site host. Reload an open page after changing rules. Domain filtering can miss same-site ads, leave blank spaces or break a site.
+- **Ad blocker** — Domain and ad-resource path rules run locally in the system engine. Browserust also hides common ad containers with a static style when scripting is enabled. Use the shield to turn filtering off, block more domains or allow a site. Reload after changing settings. Exceptions match the exact top-level site. Filters may miss ads, especially those delivered inside a video or article, and may occasionally interfere with a page.
 - **Password vault** — Open **Menu → Password vault**. Create a passphrase of at least 12 characters. Add a login or generate a 24-character password. The vault hides the page while open, reveals a password for up to 15 seconds on request, and locks when you leave it, switch tabs or spend two minutes idle. Save edits before leaving. Password entry is manual. Browserust does not capture site logins, copy vault passwords to the clipboard or inject them into pages.
 - **Storage** — The vault stores both login metadata and passwords in a separate encrypted file called `vault.br` beside `profile.json`. It uses [Argon2id](https://www.rfc-editor.org/rfc/rfc9106.html#section-4) with 64 MiB of memory, three passes and four lanes, plus [XChaCha20-Poly1305](https://docs.rs/chacha20poly1305/0.10.1/chacha20poly1305/) with a fresh nonce on each save. Browserust has no sync or recovery service. **Losing the passphrase or the file means losing access.** Check your own OS backup and folder sync settings. A temporary profile is discarded on exit.
 - **Network** — No Browserust account, telemetry, remote rule downloads or cloud database. Search suggestions stay local. Searches go to your selected provider. The optional speed test opens Cloudflare when clicked. Sites, extensions, operating systems and system engines can make their own network requests.
@@ -77,11 +77,11 @@ Use the arrow keys and Enter to choose a search result. Escape dismisses the act
 
 ## Memory and startup
 
-Background tabs opened from groups, shortcuts and session restore wait until selected to create a web view. On Windows, hidden views receive a lower memory target. After 12 seconds, Browserust asks WebView2 to pause idle, silent, unpinned pages in place. Selecting the tab requests immediate resume. On supported macOS versions, WKWebView schedules inactive content. Linux uses WebKitGTK's handling of hidden views. These policies depend on the engine.
+On Windows, the Rust interface paints changed strips directly to the desktop without a separate OpenGL renderer. WebView2 handles web content. New tabs, saved groups and restored tabs can wait until selected before starting a web view.
 
-Under **Settings → Memory saver**, enable **Keep 3 recent tabs ready** to unload older background pages after a 30-second grace period. You can also set an idle timeout of 5, 15 or 60 minutes. These automatic policies spare pinned pages and both sides of a split. Windows and Linux skip pages reporting audio for these timed actions. The manual unload and unload-on-switch options are more aggressive and include pinned pages.
+**Sleep on tab switch** is on by default unless you already chose a different idle policy. Browserust releases eligible background pages after checking for active playback and common edited form fields. Pinned pages and both sides of split view are excluded. The check is best effort. Custom editors, frames and sites with scripting disabled may lose state. Pin important work first.
 
-**Unloading discards playback, unsaved forms and the page's navigation stack.** Its address stays available to reload. Automatic unloading is opt-in. Pinned pages reopen on startup. Up to 50 pins are restored.
+**An unloaded page reloads from its address. Playback, unsaved forms, scroll position and page history can be lost.** For faster switching or stateful sites, turn off **Settings → Memory saver → Sleep on tab switch**. Windows requests an immediate reversible pause for eligible hidden pages. macOS and Linux use their WebKit scheduling policies. Choose **Keep 3 recent tabs ready** for a 30-second grace period on older pages, or set a 5, 15 or 60 minute timer. The manual unload and **Force unload on every switch** options can include pinned tabs.
 
 See [the resource check](docs/performance.md) for measurements and a repeatable Windows test.
 
@@ -95,7 +95,7 @@ The platform engines contain non-Rust components. Website compatibility, permiss
 
 ## Build and test
 
-Use current stable Rust. Windows requires MSVC and the Windows SDK. On Ubuntu install `build-essential pkg-config libwebkit2gtk-4.1-dev libxkbcommon-x11-0 libgl1-mesa-dri`. On macOS install Xcode command line tools.
+Use current stable Rust. Windows requires MSVC and the Windows SDK. On Ubuntu install `build-essential pkg-config libssl-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-0 libgl1-mesa-dri`. On macOS install Xcode command line tools.
 
 ```sh
 cargo test --locked --release
@@ -107,7 +107,7 @@ The offline smoke test uses a loopback HTTP server and a disposable profile. It 
 
 For offline interface previews run `cargo run --locked --release --features screenshots -- --screenshots`. The app renders sample profiles to `target/previews`. The preview code is excluded from distributed builds.
 
-[Desktop CI](.github/workflows/build.yml) packages and installs each build, then runs the installed browser's smoke test. Windows CI uses software OpenGL for testing only.
+[Desktop CI](.github/workflows/build.yml) builds all four installers. Windows, Linux and Intel macOS run unit tests and an installed smoke test. Apple Silicon is packaged without running the tests.
 
 ## Credits
 

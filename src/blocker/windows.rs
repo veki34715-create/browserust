@@ -1,6 +1,6 @@
 use super::Rules;
 use ::windows::core::{HSTRING, Interface, PWSTR, w};
-use eframe::egui::Context;
+use egui::Context;
 use std::{cell::RefCell, path::Path, rc::Rc};
 use webview2_com::{
     Microsoft::Web::WebView2::Win32::*, WebResourceRequestedEventHandler, take_pwstr,
@@ -15,6 +15,21 @@ fn filters(webview: &ICoreWebView2, old: &Rules, new: &Rules) -> ::windows::core
     let all = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
     let sources = COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL;
     unsafe {
+        if old.blocked.is_empty() != new.blocked.is_empty() {
+            for dir in super::AD_PATHS {
+                let pattern = HSTRING::from(format!("*{dir}*"));
+                match (&v22, new.blocked.is_empty()) {
+                    (Some(v), false) => v.AddWebResourceRequestedFilterWithRequestSourceKinds(
+                        &pattern, all, sources,
+                    )?,
+                    (Some(v), true) => v.RemoveWebResourceRequestedFilterWithRequestSourceKinds(
+                        &pattern, all, sources,
+                    )?,
+                    (None, false) => webview.AddWebResourceRequestedFilter(&pattern, all)?,
+                    (None, true) => webview.RemoveWebResourceRequestedFilter(&pattern, all)?,
+                }
+            }
+        }
         for host in new.blocked.difference(&old.blocked) {
             let pattern = HSTRING::from(format!("*://*{host}*"));
             if let Some(v) = &v22 {
@@ -81,7 +96,16 @@ impl Engine {
             unsafe {
                 let mut uri = PWSTR::null();
                 args.Request()?.Uri(&mut uri)?;
-                if !rules.matches(&take_pwstr(uri)) {
+                let mut kind = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+                let _ = args.ResourceContext(&mut kind);
+                let subresource = matches!(
+                    kind,
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE
+                        | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT
+                        | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA
+                        | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET
+                );
+                if !rules.matches(&take_pwstr(uri), subresource) {
                     return Ok(());
                 }
                 if !rules.exceptions.is_empty()

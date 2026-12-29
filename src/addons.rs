@@ -7,6 +7,32 @@ use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 const MAX: usize = 1024 * 1024;
+const ONLINE: [(&str, &str, &str, &str); 4] = [
+    (
+        "Night paper",
+        "Dark backgrounds for articles",
+        "night-paper",
+        "322ef85f793ee01c35022398eea212f670172ebb4f1f49a22b8d0ceea921a654",
+    ),
+    (
+        "Focus ring",
+        "High-contrast keyboard focus",
+        "focus-ring",
+        "ee553eb03a54eb66bfccf7f0f1f45dad18bee741eb975ad66225022c9c1f198c",
+    ),
+    (
+        "Wide code",
+        "Wrap long code samples",
+        "wide-code",
+        "f33af2bae4b0f05f0495a691d2721ffc233417ae3649fe957360df3e0163f804",
+    ),
+    (
+        "Large type",
+        "Enlarge text and list items",
+        "large-type",
+        "c909a215c2d0280a1dcd59fccb744ebd783a75a03521c3f047511ec7e421d1c5",
+    ),
+];
 const CATALOG: [(&str, &str, &[u8]); 4] = [
     (
         "Page meter",
@@ -69,6 +95,10 @@ struct Package {
 #[derive(Default)]
 pub struct Manager {
     pending: Option<Package>,
+    transfer: Option<Receiver<Checked<Vec<u8>>>>,
+    source: String,
+    link: String,
+    show_link: bool,
     scripts: Vec<String>,
     message: Option<String>,
     pub revision: u64,
@@ -76,6 +106,56 @@ pub struct Manager {
 }
 type Checked<T> = Result<T, &'static str>;
 
+fn catalog_url(slug: &str) -> String {
+    format!(
+        "https://raw.githubusercontent.com/veki34715-create/browserust/v2.1.0/extensions/{slug}.zip"
+    )
+}
+fn download(raw: &str, expected: Option<&str>) -> Checked<Vec<u8>> {
+    use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+    if !allowed(raw)
+        || !raw.starts_with("https://")
+        || raw.len() > 4096
+        || raw.chars().any(|c| c.is_control())
+    {
+        return Err("Enter a direct HTTPS link to an extension ZIP.");
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(4)
+        .timeout_global(Some(Duration::from_secs(22)))
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::NativeTls)
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .build()
+        .into();
+    let mut res = agent
+        .get(raw)
+        .call()
+        .map_err(|_| "Download failed. Check the URL and try again.")?;
+    if res.status() != 200 {
+        return Err("The server did not return an extension file.");
+    }
+    let bytes = res
+        .body_mut()
+        .with_config()
+        .limit(MAX as u64)
+        .read_to_vec()
+        .map_err(|_| "Download interrupted or larger than 1 MiB.")?;
+    if expected.is_some_and(|s| id(&bytes) != s) {
+        return Err("The download differs from the published package. Installation stopped.");
+    }
+    Ok(bytes)
+}
+pub fn archive(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("xpi"))
+}
 fn id(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -178,6 +258,7 @@ fn parse(bytes: Vec<u8>) -> Checked<Package> {
             !matches!(
                 k.as_str(),
                 "icons"
+                    | "browser_specific_settings"
                     | "author"
                     | "homepage_url"
                     | "short_name"
@@ -304,7 +385,28 @@ impl Manager {
         }
         builder
     }
+    fn fetch(&mut self, ctx: &Context, url: String, digest: Option<&'static str>) {
+        if self.transfer.is_some() {
+            return;
+        }
+        self.message = None;
+        self.source = url::Url::parse(&url)
+            .ok()
+            .and_then(|v| v.host_str().map(String::from))
+            .unwrap_or_default();
+        let (tx, rx) = channel();
+        self.transfer = Some(rx);
+        let repaint = ctx.clone();
+        let _ = std::thread::Builder::new()
+            .name("extension-download".into())
+            .spawn(move || {
+                let _ = tx.send(download(&url, digest));
+                repaint.request_repaint();
+            });
+        ctx.request_repaint();
+    }
     fn review(&mut self, bytes: Checked<Vec<u8>>) {
+        self.pending = None;
         self.message = None;
         match bytes.and_then(parse) {
             Ok(p) => self.pending = Some(p),
@@ -314,6 +416,14 @@ impl Manager {
 }
 
 impl Browser {
+    pub fn review_file(&mut self, path: &Path) {
+        self.addons.transfer = None;
+        self.addons.source = "Local file".into();
+        self.addons.review(read(path));
+        if self.panel != Panel::Extensions {
+            self.panel(Panel::Extensions)
+        }
+    }
     fn install_addon(&mut self) -> Checked<()> {
         if self.data.installed.len() >= 16 {
             return Err("Remove one of your 16 installed extensions first.");
@@ -352,11 +462,31 @@ impl Browser {
     }
     pub fn extensions_panel(&mut self, ui: &mut Ui) {
         let t = self.theme();
+        if let Some(rx) = &self.addons.transfer {
+            match rx.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    section(ui, "Downloading extension…");
+                    hint(ui, &self.addons.source);
+                    if ui.button("Cancel").clicked() {
+                        self.addons.transfer = None;
+                    }
+                    return;
+                }
+                ready => {
+                    self.addons.transfer = None;
+                    self.addons
+                        .review(ready.unwrap_or(Err("Download unavailable.")));
+                }
+            }
+        }
         if let Some(message) = &self.addons.message {
             hint(ui, message)
         }
         if let Some(package) = &self.addons.pending {
             section(ui, "Review extension");
+            if !self.addons.source.is_empty() {
+                hint(ui, &format!("Source · {}", self.addons.source))
+            }
             ui.label(RichText::new(&package.info.name).font(bold(19.)));
             hint(ui, &format!("Version {}", package.info.version));
             ui.label(&package.description);
@@ -412,12 +542,32 @@ impl Browser {
                 return;
             }
         }
-        if self.row(ui, "folder-open", "Install from ZIP…", "MV3")
+        if self.row(ui, "link", "Install from link…", "HTTPS") {
+            self.addons.show_link = !self.addons.show_link;
+        }
+        if self.addons.show_link {
+            let h = ui.add(
+                TextEdit::singleline(&mut self.addons.link)
+                    .hint_text("Direct ZIP or XPI link")
+                    .char_limit(4096)
+                    .desired_width(f32::INFINITY),
+            );
+            if primary(ui, "Download and review", t.accent)
+                || (h.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+            {
+                let url = self.addons.link.trim().to_owned();
+                self.addons.fetch(ui.ctx(), url, None);
+                self.addons.link.clear();
+                self.addons.show_link = false;
+                return;
+            }
+        }
+        if self.row(ui, "folder-open", "Install from file…", "ZIP / XPI")
             && let Some(file) = rfd::FileDialog::new()
-                .add_filter("Content extension", &["zip"])
+                .add_filter("Content extension", &["zip", "xpi"])
                 .pick_file()
         {
-            self.addons.review(read(&file));
+            self.review_file(&file);
             return;
         }
         if !self.data.installed.is_empty() {
@@ -445,7 +595,26 @@ impl Browser {
                 ui.separator();
             }
         }
-        section(ui, "Explore");
+        section(ui, "Get extensions");
+        hint(
+            ui,
+            "Choose Add to download from GitHub and review site access.",
+        );
+        for (name, desc, slug, digest) in ONLINE {
+            let installed = self.data.installed.iter().any(|v| v.id == digest);
+            if self.row(
+                ui,
+                "puzzle",
+                name,
+                if installed { "Installed" } else { "Add" },
+            ) && !installed
+            {
+                self.addons.fetch(ui.ctx(), catalog_url(slug), Some(digest));
+                return;
+            }
+            hint(ui, desc);
+        }
+        section(ui, "Available offline");
         hint(
             ui,
             "Choose an extension to review it. Use the download button to save a ZIP.",
@@ -500,6 +669,7 @@ impl Browser {
                 r.width() - 95.,
             );
             if hit.clicked() {
+                self.addons.source = "Bundled with Browserust".into();
                 self.addons.review(Ok(bytes.to_vec()));
                 return;
             }
@@ -551,6 +721,40 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gallery_packages_match_source_and_permissions() {
+        for (name, _, slug, digest) in ONLINE {
+            let bytes =
+                read(&Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("extensions/{slug}.zip")))
+                    .unwrap();
+            assert_eq!(id(&bytes), digest);
+            let p = parse(bytes).unwrap();
+            assert_eq!(p.info.name, name);
+            assert_eq!(p.info.access, "<all_urls>");
+        }
+        assert!(archive("focus.ZIP") && archive("addon.xpi") && !archive("x.zip.exe"));
+        for bad in [
+            "file:///tmp/test.zip",
+            "http://example.org/a",
+            "https://user:password@example.org/x",
+        ] {
+            assert!(download(bad, None).is_err());
+        }
+    }
+    #[test]
+    #[ignore = "explicit GitHub download check"]
+    fn public_download() {
+        let bytes=download("https://raw.githubusercontent.com/veki34715-create/browserust/v2.0.0/extensions/still.zip",Some(&id(CATALOG[1].2))).unwrap();
+        assert_eq!(parse(bytes).unwrap().info.name, "Still");
+    }
+    #[test]
+    #[ignore = "requires the published gallery tag"]
+    fn public_gallery() {
+        for (name, _, slug, digest) in ONLINE {
+            let bytes = download(&catalog_url(slug), Some(digest)).unwrap();
+            assert_eq!(parse(bytes).unwrap().info.name, name);
+        }
+    }
     #[test]
     fn manifest_and_access_are_checked() {
         assert!(parse(vec![1, 2, 3]).is_err());

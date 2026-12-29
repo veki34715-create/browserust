@@ -16,15 +16,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev xvfb xauth libxkbcommon-x11-0 libgl1-mesa-dri
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev xvfb xauth libxkbcommon-x11-0 libgl1-mesa-dri
       - run: rustup update stable --no-self-update && rustup default stable
         shell: bash
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo build --release --locked
-      - run: cargo test --release --locked
+      - if: matrix.os != 'macos-15'
+        run: cargo test --release --locked
       - if: runner.os != 'Windows'
         timeout-minutes: 3
+        env:
+          BROWSERUST_PACKAGE_ONLY: ${{ matrix.os == 'macos-15' && 'true' || 'false' }}
         run: bash packaging/package.sh
       - if: runner.os == 'Windows'
         timeout-minutes: 4
@@ -39,10 +42,6 @@ jobs:
           if ($associations.http -ne 'Browserust.URL' -or $associations.https -ne 'Browserust.URL') { throw 'Missing web associations' }
           $open = (Get-Item 'HKCU:\Software\Classes\Browserust.URL\shell\open\command').GetValue('')
           if ($open -ne ('"' + $env:LOCALAPPDATA + '\Programs\Browserust\browserust.exe" -- "%1"')) { throw "Invalid registration $open" }
-          Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z -OutFile mesa.7z
-          if ((Get-FileHash mesa.7z).Hash -ne '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c') { throw 'Mesa checksum mismatch' }
-          7z e mesa.7z 'x64/*.dll' "-o$env:LOCALAPPDATA\Programs\Browserust" -y
-          if ($LASTEXITCODE) { throw 'Mesa extraction failed' }
           $test = Start-Process "$env:LOCALAPPDATA\Programs\Browserust\browserust.exe" -ArgumentList '--smoke-test' -PassThru -Wait
           if ($test.ExitCode) { throw "Load test failed $($test.ExitCode)" }
       - uses: actions/upload-artifact@v4

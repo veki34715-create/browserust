@@ -1,6 +1,6 @@
 [package]
 name = "browserust"
-version = "2.0.0"
+version = "2.1.0"
 license = "MIT"
 edition = "2024"
 description = "Local-first desktop browser"
@@ -10,6 +10,7 @@ repository = "https://github.com/veki34715-create/browserust"
 screenshots = []
 
 [dependencies]
+ureq = {version = "3.6.1", default-features = false, features = ["native-tls-no-default"]}
 notify = { version = "8.2", default-features = false, features = ["macos_kqueue"] }
 zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 base64 = "0.23"
@@ -18,7 +19,7 @@ argon2 = { version = "0.5.3", features = ["zeroize"] }
 chacha20poly1305 = "0.10.1"
 zeroize = { version = "1.8", features = ["derive"] }
 getrandom = "0.3"
-eframe = { version = "0.33", default-features = false, features = ["glow","default_fonts","x11"] }
+egui = { version = "0.33" }
 wry = { version = "0.58.2", features = ["devtools"] }
 chrono = "0.4"
 rfd = "0.15"
@@ -29,6 +30,9 @@ directories = "6"
 serde = {version="1", features=["derive"]}
 serde_json = "1"
 tempfile = "3"
+
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "0.33", default-features = false, features = ["glow","default_fonts","x11"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
@@ -41,9 +45,17 @@ winresource = "0.1"
 
 [profile.release]
 strip = true
-codegen-units = 8
+codegen-units = 1
+opt-level = "s"
+lto = "thin"
+
+[profile.release.package.browserust]
+opt-level = 2
 
 [target.'cfg(windows)'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+egui-winit = {version="0.33",default-features=false, features=["clipboard","links"]}
+windows-sys = {version="0.61", features=["Win32_Graphics_Gdi"]}
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }
 

@@ -100,6 +100,8 @@ pub struct Profile {
     pub themes: crate::themes::Library,
     pub protection: crate::blocker::Protection,
     pub keep_running: bool,
+    /// Set when the user explicitly chooses to keep loaded tabs or schedule unloading.
+    pub retain_background: bool,
     pub limit_background: bool,
     pub groups: Vec<TabGroup>,
     pub bookmarks: Vec<String>,
@@ -144,6 +146,13 @@ pub struct Profile {
     pub zoom: i32,
 }
 impl Profile {
+    pub fn sleep_on_switch(&self) -> bool {
+        !self.retain_background
+            && !self.keep_running
+            && !self.limit_background
+            && self.idle_minutes == 0
+            && !self.economy
+    }
     pub fn normalize(&mut self) {
         if self.search >= SEARCH.len() {
             self.search = 0

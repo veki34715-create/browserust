@@ -37,7 +37,7 @@ fn serve(mut stream: std::net::TcpStream) -> std::io::Result<()> {
             has_cookie = true;
         }
     }
-    if path == "/ad.js" {
+    if path == "/pagead/banner.js" || path == "/ad.js" {
         let js = "window.probeReceived = true;";
         return write!(
             stream,
@@ -57,7 +57,11 @@ fn serve(mut stream: std::net::TcpStream) -> std::io::Result<()> {
     } else {
         ""
     };
-    let script = if path.starts_with("/probe") {
+    let script = if path == "/same-site" || path == "/same-exempt" {
+        r#"<script src="/pagead/banner.js"></script><script>document.title = 'Browserust ' + (window.probeReceived ? 'Allowed' : 'Blocked');</script><div class="ad-slot">Sponsored</div>"#.to_string()
+    } else if path == "/editor" {
+        r#"<textarea id="draft"></textarea><script>document.getElementById('draft').value='edited';document.title='Browserust Editor';</script>"#.to_string()
+    } else if path.starts_with("/probe") {
         format!(
             r#"<script src="http://localhost:{}/ad.js"></script><script>document.title = 'Browserust ' + (window.probeReceived ? 'Allowed' : 'Blocked');</script>"#,
             stream.local_addr()?.port()
@@ -222,11 +226,12 @@ impl Browser {
                     finish(34);
                     return;
                 }
+                self.data.retain_background = true;
                 self.exit_split()
             }
             9 if self.tabs.iter().filter(|t| t.visible).count() == 1 => {
                 self.tabs[0].pinned = false;
-                self.tabs[0].inactive = Some(Instant::now() - Duration::from_secs(31));
+                self.tabs[0].inactive = Some(Instant::now());
             }
             10 if !cfg!(windows) || self.tabs[0].pause.paused() => {
                 self.smoke.as_mut().unwrap().wake = Some(Instant::now());
@@ -280,7 +285,45 @@ impl Browser {
                 self.blocker.configure(&self.data.protection);
             }
             18 if self.blocker.ready() => self.go(&format!("{origin}/probe-exempt")),
-            19 if ready("Allowed", "probe-exempt") => {
+            19 if ready("Allowed", "probe-exempt") => self.go(&format!("{origin}/same-exempt")),
+            20 if ready("Allowed", "same-exempt") => {
+                self.data.protection.exceptions.clear();
+                self.blocker.configure(&self.data.protection);
+            }
+            21 if self.blocker.ready() => self.go(&format!("{origin}/same-site")),
+            22 if ready("Blocked", "same-site") => {
+                self.data.retain_background = false;
+                self.open(format!("{origin}/editor"), false);
+            }
+            23 if ready("Editor", "editor") && self.tabs[0].view.is_none() => {
+                self.smoke.as_mut().unwrap().cold = Some(Instant::now());
+                self.select(0);
+            }
+            24 if ready("Blocked", "same-site")
+                && self.tabs[2].view.is_some()
+                && self.tabs[2].pause.has_edits() =>
+            {
+                println!(
+                    "Automatic unload to native load and title events: {:.2} ms",
+                    test.cold.unwrap().elapsed().as_secs_f64() * 1000.
+                );
+                self.select(2);
+            }
+            25 if ready("Editor", "editor") && tab.visible => {
+                let (tx, rx) = channel();
+                let ctx = c.clone();
+                let _ = tab.view.as_ref().unwrap().evaluate_script_with_callback(
+                    "document.getElementById('draft').value==='edited'",
+                    move |result| {
+                        if result == "true" || result == "1" {
+                            let _ = tx.send(Duration::ZERO);
+                        }
+                        ctx.request_repaint();
+                    },
+                );
+                self.smoke.as_mut().unwrap().probe = Some(rx);
+            }
+            26 if test.probe.as_ref().unwrap().try_recv().is_ok() => {
                 println!(
                     "Browserust engine, navigation, extension scripts, private isolation, split view, unload, restore, resume and content filter checks passed."
                 );

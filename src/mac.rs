@@ -1,6 +1,6 @@
 //! Send AppKit menu actions through the same command path as the Rust controls.
 //! These remain available when the first responder is WKWebView.
-use eframe::egui::Context;
+use egui::Context;
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, sel};
 use objc2_app_kit::{NSApplication, NSEventModifierFlags as Mods, NSMenu, NSMenuItem};
 use objc2_foundation::{MainThreadMarker, NSObject, NSString};

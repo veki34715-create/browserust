@@ -19,13 +19,13 @@ MimeType=x-scheme-handler/http;x-scheme-handler/https;
 ENTRY
   cat > "$root/DEBIAN/control" <<'CONTROL'
 Package: browserust
-Version: 2.0.0
+Version: 2.1.0
 Architecture: amd64
 Maintainer: Browserust <veki34715-create@users.noreply.github.com>
-Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64, libxkbcommon-x11-0, libgl1, libx11-6, libc6 (>= 2.39), xdg-utils
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64, libxkbcommon-x11-0, libgl1, libx11-6, libssl3t64, libc6 (>= 2.39), xdg-utils
 Description: Desktop browser with a native Rust interface
 CONTROL
-  dpkg-deb --root-owner-group --build "$root" dist/Browserust-2.0.0-Ubuntu24-amd64.deb
+  dpkg-deb -Zxz -z9 --root-owner-group --build "$root" dist/Browserust-2.1.0-Ubuntu24-amd64.deb
   sudo dpkg -i dist/*.deb
   grep -q "x-scheme-handler/https" /usr/share/applications/browserust.desktop
   timeout 60 xvfb-run -a /usr/bin/browserust --smoke-test
@@ -47,8 +47,8 @@ else
 <key>CFBundleIdentifier</key><string>io.browserust.Browserust</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Browserust</string>
-<key>CFBundleVersion</key><string>2.0.0</string>
-<key>CFBundleShortVersionString</key><string>2.0.0</string>
+<key>CFBundleVersion</key><string>2.1.0</string>
+<key>CFBundleShortVersionString</key><string>2.1.0</string>
 <key>CFBundleURLTypes</key>
 <array><dict>
 <key>CFBundleURLName</key><string>Web URL</string>
@@ -59,9 +59,12 @@ else
 </dict></plist>
 PLIST
   codesign --force --sign - Browserust.app
-  pkgbuild --component Browserust.app --install-location /Applications "dist/Browserust-2.0.0-macOS-$(uname -m).pkg"
+  pkgbuild --component Browserust.app --install-location /Applications "dist/Browserust-2.1.0-macOS-$(uname -m).pkg"
+  if [[ ${BROWSERUST_PACKAGE_ONLY:-} == true ]]; then
+    exit 0
+  fi
   if [[ ${GITHUB_ACTIONS:-} == true ]]; then
-    sudo installer -pkg "dist/Browserust-2.0.0-macOS-$(uname -m).pkg" -target /
+    sudo installer -pkg "dist/Browserust-2.1.0-macOS-$(uname -m).pkg" -target /
     /usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes:0:CFBundleURLSchemes" /Applications/Browserust.app/Contents/Info.plist | grep -qw https
     codesign --verify --strict /Applications/Browserust.app
     /Applications/Browserust.app/Contents/MacOS/browserust --smoke-test

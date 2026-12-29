@@ -4,6 +4,13 @@ use panels::{hint, primary, section};
 impl Browser {
     fn apply_rules(&mut self, ctx: &Context) {
         self.blocker.configure(&self.data.protection);
+        if !self.data.disable_scripts {
+            for tab in self.tabs.iter().filter(|t| t.visible) {
+                if let Some(view) = &tab.view {
+                    blocker::cosmetic(view, self.data.protection.enabled_for(&tab.url))
+                }
+            }
+        }
         self.dirty = true;
         ctx.request_repaint();
     }
@@ -18,7 +25,7 @@ impl Browser {
         hint(
             ui,
             &format!(
-                "{} built-in domains. Rules stay on this device. No request logs or list downloads.",
+                "{} domains plus ad paths and layout filters. Rules run locally. No request logs.",
                 blocker::count()
             ),
         );

@@ -23,6 +23,7 @@ try {
             }
         } while ($before -ne $family.Count)
         $processes = Get-Process -Id ([int[]]$family) -ErrorAction SilentlyContinue
+        $resident=Get-CimInstance Win32_PerfRawData_PerfProc_Process -Property IDProcess,WorkingSetPrivate | Where-Object { $family.Contains([int]$_.IDProcess) }
         $ticks=$null
         if ($gpu) {
             try {
@@ -39,6 +40,7 @@ try {
             Count = $processes.Count
             Cpu = ($processes | Measure-Object -Property CPU -Sum).Sum
             PrivateMiB = [math]::Round(($processes | Measure-Object -Property PrivateMemorySize64 -Sum).Sum / 1MB,1)
+            PrivateWorkingMiB=if($resident){[math]::Round(($resident | Measure-Object -Property WorkingSetPrivate -Sum).Sum / 1MB,1)}
             WorkingSetMiB = [math]::Round(($processes | Measure-Object -Property WorkingSet64 -Sum).Sum / 1MB,1)
             Time = [datetime]::UtcNow
         }
@@ -62,6 +64,7 @@ try {
             Workload = $label
             Processes = $last.Count
             PrivateMiB = $last.PrivateMiB
+            PrivateWorkingMiB = $last.PrivateWorkingMiB
             SummedWorkingSetMiB = $last.WorkingSetMiB
             GpuEngineMsPerSecond = if ($null -ne $first.GpuTicks -and $null -ne $last.GpuTicks -and $last.GpuTicks -ge $first.GpuTicks -and $last.Count -eq $first.Count) {
                 [math]::Round(($last.GpuTicks-$first.GpuTicks)/10000/($last.Time-$first.Time).TotalSeconds,3)

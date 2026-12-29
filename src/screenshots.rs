@@ -290,6 +290,10 @@ impl Browser {
             return;
         }
         if self.capture.started.is_none() {
+            if step == 6 && self.tabs.iter().any(|t| t.view.is_some()) {
+                c.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
             if step == 4 && cfg!(windows) && !self.tabs[0].pause.paused() {
                 c.request_repaint_after(Duration::from_millis(100));
                 return;
@@ -325,14 +329,21 @@ impl Browser {
                     self.background(format!("{origin}?inactive={i}"))
                 }
             }
-            2 => self.open(origin, false),
-            3 => {
-                self.tabs[0].inactive = Some(Instant::now() - Duration::from_secs(31));
+            2 => {
+                // Isolate live and suspended costs from the default switch policy.
+                self.data.retain_background = true;
+                self.data.keep_running = true;
+                self.open(origin, false);
             }
-            4 => self.sleep_others(),
+            3 => {
+                self.data.keep_running = false;
+            }
+            4 => {
+                self.data.retain_background = false;
+                self.sleep_others()
+            }
             5 => {
                 self.open(String::new(), false);
-                self.sleep_others();
             }
             _ => {}
         }

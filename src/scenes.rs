@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 const MAX_FILE: u64 = 24 * 1024 * 1024;
 enum Source {
-    Scene(usize),
+    Scene(usize, bool),
     Photo(PathBuf),
     Import { path: PathBuf, root: PathBuf },
 }
@@ -21,9 +21,22 @@ type Decoded = Result<Ready, &'static str>;
 impl Source {
     fn decode(self) -> Decoded {
         let (path, root) = match self {
-            Self::Scene(i) => {
+            Self::Scene(i, compact) => {
+                let bytes = SCENES[i].full;
+                let image = if compact {
+                    let img = bounded_image(bytes)
+                        .map_err(|_| "Could not load scene")?
+                        .thumbnail(1320, 744)
+                        .into_rgba8();
+                    ColorImage::from_rgba_unmultiplied(
+                        [img.width() as usize, img.height() as usize],
+                        img.as_raw(),
+                    )
+                } else {
+                    decode_image(bytes).map_err(|_| "Could not load scene")?
+                };
                 return Ok(Ready {
-                    image: decode_image(SCENES[i].full).map_err(|_| "Could not load scene")?,
+                    image,
                     staged: None,
                 });
             }
@@ -277,7 +290,8 @@ impl Browser {
                     .get(idx)
                     .cloned()
                     .or_else(|| texture(ui.ctx(), SCENES[idx].preview).ok());
-                Source::Scene(idx)
+                let size = r.size() * ui.ctx().pixels_per_point();
+                Source::Scene(idx, size.x <= 1320. && size.y <= 744.)
             };
             self.art.scene_key = Some(key);
             self.art.decoder.start(ui.ctx(), source);

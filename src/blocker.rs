@@ -1,6 +1,5 @@
-//! Browser-owned, offline network policy. No script injection, network lists,
-//! request log or page-to-browser messaging.
-use eframe::egui::Context;
+//! Offline native network policy and static cosmetic rules. No request log or remote list.
+use egui::Context;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -18,6 +17,44 @@ use windows::Engine;
 
 const BUILT_IN: &str = include_str!("blocker/domains.txt");
 
+// Match complete directory boundaries in subresources, never a search query.
+pub(super) const AD_PATHS: &[&str] = &[
+    "/pagead/",
+    "/gampad/",
+    "/adserver/",
+    "/adserving/",
+    "/adsbygoogle/",
+    "/adverts/",
+    "/advertisements/",
+    "/prebid/",
+    "/bannerads/",
+    "/ad-banners/",
+    "/adslots/",
+    "/adservice/",
+    "/ad-delivery/",
+    "/adimages/",
+    "/ad-scripts/",
+    "/adscripts/",
+    "/adclick/",
+    "/adview/",
+    "/adframe/",
+    "/adsystem/",
+];
+
+pub fn cosmetic(view: &WebView, enabled: bool) {
+    // No page data, callbacks or mutation polling. CSS covers late-inserted slots.
+    let script = if enabled {
+        r#"(()=>{
+        if(!document.head||document.getElementById('browserust-ad-layout'))return;
+        const el=document.createElement('style');el.id='browserust-ad-layout';
+        el.textContent='ins.adsbygoogle,[data-ad-slot],[data-ad-client^="ca-pub-"],[id^="div-gpt-ad-"],[id^="google_ads_iframe_"],iframe[src*="doubleclick.net/"],.ad-slot,.ad-banner,.ad-container,.advertisement,.sponsored-ad,.ad-placement,.ad-leaderboard,.ad-unit,.dfp-ad,.taboola-ad,.OUTBRAIN,#ad-banner,#ad-container,ytd-ad-slot-renderer,ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,ytd-in-feed-ad-layout-renderer,.ytp-ad-overlay-container{display:none!important}';
+        document.head.appendChild(el);
+    })()"#
+    } else {
+        "document.querySelector('style#browserust-ad-layout')?.remove()"
+    };
+    let _ = view.evaluate_script(script);
+}
 pub fn count() -> usize {
     BUILT_IN.lines().count()
 }
@@ -103,12 +140,18 @@ impl Rules {
     }
 
     #[cfg(any(windows, test))]
-    fn matches(&self, uri: &str) -> bool {
+    fn matches(&self, uri: &str, subresource: bool) -> bool {
         let Ok(url) = Url::parse(uri) else {
             return false;
         };
         if !matches!(url.scheme(), "http" | "https") {
             return false;
+        }
+        if subresource
+            && !self.blocked.is_empty()
+            && AD_PATHS.iter().any(|dir| url.path().contains(dir))
+        {
+            return true;
         }
         let Some(mut name) = url.host_str().map(|h| h.trim_end_matches('.')) else {
             return false;
@@ -175,6 +218,22 @@ impl Blocker {
 mod tests {
     use super::*;
 
+    impl Rules {
+        fn domain_hit(&self, uri: &str) -> bool {
+            self.matches(uri, false)
+        }
+    }
+    #[test]
+    fn path_rules_only_block_ad_resources() {
+        let rules = Rules::new(&Protection::default(), false);
+        for dir in AD_PATHS {
+            let src = format!("https://example.org/static{dir}ad.js");
+            assert!(rules.matches(&src, true));
+            assert!(!rules.matches(&src, false));
+            assert!(!rules.matches(&format!("https://example.org/?q={dir}"), true));
+            assert!(!Rules::default().matches(&src, true));
+        }
+    }
     #[test]
     fn list_is_clean_and_blocks_only_host_boundaries() {
         let rules = Rules::new(&Protection::default(), false);
@@ -182,17 +241,17 @@ mod tests {
         assert_eq!(rules.blocked.len(), count());
         for host in &rules.blocked {
             assert_eq!(domain(host).as_ref(), Some(host));
-            assert!(rules.matches(&format!("https://{host}/")));
-            assert!(rules.matches(&format!("http://cdn.{host}.:8045/tag")));
-            assert!(!rules.matches(&format!("https://not-{host}/")));
-            assert!(!rules.matches(&format!("https://{host}.example.org/")));
-            assert!(!rules.matches(&format!("https://example.org/?return={host}")));
+            assert!(rules.domain_hit(&format!("https://{host}/")));
+            assert!(rules.domain_hit(&format!("http://cdn.{host}.:8045/tag")));
+            assert!(!rules.domain_hit(&format!("https://not-{host}/")));
+            assert!(!rules.domain_hit(&format!("https://{host}.example.org/")));
+            assert!(!rules.domain_hit(&format!("https://example.org/?return={host}")));
         }
-        assert!(rules.matches("https://Stats.G.Doubleclick.NET/"));
-        assert!(!rules.matches("https://doubleclick.net:pass@news.example.com/"));
-        assert!(!rules.matches("https://www.google.com/search?q=ad"));
-        assert!(!rules.matches("http://localhost:9000/"));
-        assert!(Rules::new(&Protection::default(), true).matches("http://localhost:9000/"));
+        assert!(rules.domain_hit("https://Stats.G.Doubleclick.NET/"));
+        assert!(!rules.domain_hit("https://doubleclick.net:pass@news.example.com/"));
+        assert!(!rules.domain_hit("https://www.google.com/search?q=ad"));
+        assert!(!rules.domain_hit("http://localhost:9000/"));
+        assert!(Rules::new(&Protection::default(), true).domain_hit("http://localhost:9000/"));
     }
 
     #[test]
@@ -233,8 +292,8 @@ mod tests {
         assert!(config.enabled_for("https://other.news.example.org"));
         assert!(config.enabled_for("https://news.example.org.invalid"));
         let rules = Rules::new(&config, false);
-        assert!(rules.matches("https://static.ads.example.invalid/x.js"));
-        assert!(!rules.matches("https://example.invalid/x.js"));
+        assert!(rules.domain_hit("https://static.ads.example.invalid/x.js"));
+        assert!(!rules.domain_hit("https://example.invalid/x.js"));
         assert!(rules.exceptions.contains("news.example.org"));
         config.disabled = true;
         assert!(!config.enabled_for("https://other.example.org"));

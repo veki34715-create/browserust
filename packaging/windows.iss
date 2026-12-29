@@ -1,15 +1,16 @@
 [Setup]
 ChangesAssociations=yes
 AppName=Browserust
-AppVersion=2.0.0
+AppVersion=2.1.0
 DefaultDirName={localappdata}\Programs\Browserust
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\browserust.exe
 OutputDir=..\dist
-OutputBaseFilename=Browserust-2.0.0-Windows-x64
-Compression=lzma2
+OutputBaseFilename=Browserust-2.1.0-Windows-x64
+Compression=lzma2/ultra64
+SolidCompression=yes
 [Files]
 Source: "..\target\release\browserust.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\*LICENSE*"; DestDir: "{app}"; Flags: ignoreversion

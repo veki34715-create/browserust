@@ -1,9 +1,13 @@
 # Browserust extensions
 
-Open the puzzle button to review and install these four extensions offline. You can also download one below, then choose **Extensions → Install from ZIP**. Check the sites listed and the source before choosing **Install extension**. Use **Reopen affected tabs** after saving any work on open pages.
+Open the puzzle button. **Get extensions** downloads one of the first four packages below on demand and checks it against the digest bundled with Browserust. The last four are available offline. Review site access and choose **Install extension**. You can also use **Install from link**, **Install from file**, or the puzzle icon next to a downloaded ZIP or XPI. Direct links use HTTPS without your browsing session. These external files undergo structural checks, but Browserust does not authenticate their publisher. An XPI must contain a supported content extension. Store installers and extensions using privileged APIs will not work.
 
 | Extension | Effect | Download |
 | --- | --- | --- |
+| [Large type](large-type/) | Enlarge article text and list items. | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.1.0/extensions/large-type.zip) |
+| [Wide code](wide-code/) | Wrap long lines in code samples. | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.1.0/extensions/wide-code.zip) |
+| [Focus ring](focus-ring/) | Highlight keyboard focus with a two-tone outline. | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.1.0/extensions/focus-ring.zip) |
+| [Night paper](night-paper/) | Give article pages a dark reading palette. | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.1.0/extensions/night-paper.zip) |
 | [Page meter](page-meter/) | Shows your reading progress at the top of a page | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.0.0/extensions/page-meter.zip) |
 | [Still](still/) | Reduces page animations and transitions | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.0.0/extensions/still.zip) |
 | [Reading room](reading-room/) | Adds space and larger text to articles | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.0.0/extensions/reading-room.zip) |
