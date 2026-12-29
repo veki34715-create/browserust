@@ -6,6 +6,11 @@ on:
         description: Full commit SHA from main to package
         required: true
         type: string
+      arm_package_only:
+        description: Cross-compile the standalone arm64 package without executing it
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 jobs:
@@ -32,7 +37,28 @@ jobs:
         with:
           save-if: "true"
           cache-on-failure: "true"
+      - name: Cross-package Apple Silicon on Intel
+        if: inputs.arm_package_only
+        env:
+          BROWSERUST_PACKAGE_ONLY: 'true'
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          mkdir -p target/release
+          cp target/aarch64-apple-darwin/release/browserust target/release/browserust
+          bash packaging/package.sh
+          app=Browserust.app/Contents
+          lipo "$app/MacOS/browserust" -verify_arch arm64
+          codesign --verify --strict Browserust.app
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")
+          mv "dist/Browserust-$version-macOS-x86_64.pkg" "dist/Browserust-$version-macOS-arm64.pkg"
+      - uses: actions/upload-artifact@v4
+        if: inputs.arm_package_only
+        with:
+          name: Browserust-macos-15
+          path: dist/*-macOS-arm64.pkg
+          if-no-files-found: error
       - name: Build both architectures and run native tests
+        if: '!inputs.arm_package_only'
         run: |
           cargo build --release --locked
           cargo test --release --locked
@@ -41,6 +67,7 @@ jobs:
           lipo target/universal -verify_arch x86_64 arm64
           mv target/universal target/release/browserust
       - name: Install and exercise universal package on Intel
+        if: '!inputs.arm_package_only'
         run: |
           bash packaging/package.sh
           app=/Applications/Browserust.app
@@ -50,6 +77,7 @@ jobs:
           version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
           mv "dist/Browserust-$version-macOS-x86_64.pkg" "dist/Browserust-$version-macOS-universal.pkg"
       - uses: actions/upload-artifact@v4
+        if: '!inputs.arm_package_only'
         with:
           name: Browserust-macOS-universal
           path: dist/*-macOS-universal.pkg
