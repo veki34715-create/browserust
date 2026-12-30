@@ -112,6 +112,8 @@ pub struct Profile {
     pub search: usize,
     pub forget: bool,
     pub economy: bool,
+    /// Opt out of WebView2's lower memory target on loaded foreground pages.
+    pub standard_page_memory: bool,
     pub reading: Vec<String>,
     pub names: std::collections::BTreeMap<String, String>,
     pub shortcuts: Option<Vec<Link>>,
@@ -136,7 +138,10 @@ pub struct Profile {
     pub deny_permissions: bool,
     pub autofill: bool,
     pub disable_scripts: bool,
+    // Preserve the cookie store selected by earlier installations.
     pub extensions: bool,
+    pub disable_chrome: bool,
+    pub developer_folders: Option<bool>,
     pub custom_wall: bool,
     pub home: String,
     pub no_suggestions: bool,
@@ -146,6 +151,13 @@ pub struct Profile {
     pub zoom: i32,
 }
 impl Profile {
+    pub fn web_folder(&self) -> &'static str {
+        if cfg!(windows) && self.extensions {
+            "web-extensions"
+        } else {
+            "web"
+        }
+    }
     pub fn sleep_on_switch(&self) -> bool {
         !self.retain_background
             && !self.keep_running

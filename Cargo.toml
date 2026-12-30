@@ -1,6 +1,6 @@
 [package]
 name = "browserust"
-version = "2.1.0"
+version = "2.2.0"
 license = "MIT"
 edition = "2024"
 description = "Local-first desktop browser"
@@ -9,7 +9,14 @@ repository = "https://github.com/veki34715-create/browserust"
 [features]
 screenshots = []
 
+[build-dependencies]
+adblock = { version = "0.14", features = ["content-blocking", "css-validation"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+serde_json = "1"
+
 [dependencies]
+adblock = "0.14"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 ureq = {version = "3.6.1", default-features = false, features = ["native-tls-no-default"]}
 notify = { version = "8.2", default-features = false, features = ["macos_kqueue"] }
 zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
@@ -56,6 +63,7 @@ opt-level = 2
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 egui-winit = {version="0.33",default-features=false, features=["clipboard","links"]}
 windows-sys = {version="0.61", features=["Win32_Graphics_Gdi"]}
+crx3 = "2.0.1"
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }
 

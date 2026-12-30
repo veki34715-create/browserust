@@ -612,3 +612,20 @@ fn final_save_waits_for_older_snapshot_and_preserves_latest_changes() {
     let restored: Profile = serde_json::from_str(&raw).unwrap();
     assert_eq!(restored.session, ["https://final.example/"]);
 }
+
+#[test]
+fn extension_tabs_start_installed_and_switch_with_pointer() {
+    let mut s = Shell::new();
+    s.b.panel(Panel::Extensions);
+    s.settle();
+    assert!(!s.b.addons.manage);
+    s.click(1175., 165.);
+    assert!(s.b.addons.manage);
+    s.click(1008., 165.);
+    assert!(!s.b.addons.manage);
+    s.click(1175., 165.);
+    assert!(s.b.addons.manage);
+    s.b.panel(Panel::Web);
+    s.b.panel(Panel::Extensions);
+    assert!(!s.b.addons.manage);
+}

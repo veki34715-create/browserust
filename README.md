@@ -2,7 +2,7 @@
 
 Browserust is a desktop browser for Windows, Linux and macOS. Its interface and application logic are written in Rust. It uses the system web engine through Wry, so a new tab can show a full start page without starting a web content process.
 
-[Download 2.1.0](https://github.com/veki34715-create/browserust/releases/tag/v2.1.0) · [Installer checks](https://github.com/veki34715-create/browserust/actions/workflows/build.yml) · [MIT license](LICENSE)
+[Download 2.2.0](https://github.com/veki34715-create/browserust/releases/tag/v2.2.0) · [Installer checks](https://github.com/veki34715-create/browserust/actions/workflows/build.yml) · [MIT license](LICENSE)
 
 ![Browserust 2.0 with a personalized start page](assets/preview.png)
 
@@ -10,19 +10,29 @@ Browserust is a desktop browser for Windows, Linux and macOS. Its interface and 
 
 | System | Installer | Runtime |
 | --- | --- | --- |
-| Windows x64 | [Setup EXE](https://github.com/veki34715-create/browserust/releases/download/v2.1.0/Browserust-2.1.0-Windows-x64.exe) | WebView2 |
-| Ubuntu 24.04 x64 | [Debian package](https://github.com/veki34715-create/browserust/releases/download/v2.1.0/Browserust-2.1.0-Ubuntu24-amd64.deb) | WebKitGTK 4.1 and X11 or XWayland |
-| macOS Apple Silicon | [ARM64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.1.0/Browserust-2.1.0-macOS-arm64.pkg) | WKWebView |
-| macOS Intel | [x86_64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.1.0/Browserust-2.1.0-macOS-x86_64.pkg) | WKWebView |
+| Windows x64 | [Setup EXE](https://github.com/veki34715-create/browserust/releases/download/v2.2.0/Browserust-2.2.0-Windows-x64.exe) | WebView2 |
+| Ubuntu 24.04 x64 | [Debian package](https://github.com/veki34715-create/browserust/releases/download/v2.2.0/Browserust-2.2.0-Ubuntu24-amd64.deb) | WebKitGTK 4.1 and X11 or XWayland |
+| macOS Apple Silicon | [ARM64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.2.0/Browserust-2.2.0-macOS-arm64.pkg) | WKWebView |
+| macOS Intel | [x86_64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.2.0/Browserust-2.2.0-macOS-x86_64.pkg) | WKWebView |
 
-Close Browserust before installing an update. These installers have no verified publisher signature or Apple notarization. Windows and macOS may warn or block installation. The Mac app has an ad hoc signature. Use the [SHA-256 checksums](https://github.com/veki34715-create/browserust/releases/download/v2.1.0/SHA256SUMS.txt) to check your download.
+Close Browserust before installing an update. These installers have no verified publisher signature or Apple notarization. Windows and macOS may warn or block installation. The Mac app has an ad hoc signature. Use the [SHA-256 checksums](https://github.com/veki34715-create/browserust/releases/download/v2.2.0/SHA256SUMS.txt) to check your download.
 
-On Ubuntu, run `sudo apt install ./Browserust-2.1.0-Ubuntu24-amd64.deb` in the download folder.
+On Ubuntu, run `sudo apt install ./Browserust-2.2.0-Ubuntu24-amd64.deb` in the download folder.
 
-## Getting started with 2.1
+## What's new in 2.2.0
+
+- **Extension menus on Windows** — Right-click a page to use **Edit Cookies** with Cookie Editor or open another compatible tool under **Extensions**.
+- **Content filtering** — The shield adds EasyList rules, site-specific controls and more YouTube filtering. [See how filtering works](docs/filtering.md).
+
+- **Chrome Web Store on Windows** — Open a listing and select **Add to Browserust** in the address bar, or paste its link or extension ID under **Extensions → Manage extensions**. Browserust checks the store and developer signatures, shows the requested permissions and asks before installing. The extension manager also offers uBlock Origin Lite, the Chromium Manifest V3 edition. [Read about compatibility and updates](extensions/README.md).
+- **Sign-ins** — In **Settings → When Browserust opens**, choose **Keep sign-ins** to reuse the existing profile, subject to each site's login expiry. **Start fresh** opens a blank temporary profile each launch. In this mode, changes such as bookmarks, passwords, extensions and settings are temporary. Switch back to **Keep sign-ins** and restart to use your original profile. Downloaded files remain on disk. A temporary profile is not a secure erase feature.
+- **Downloads** — Ctrl+J opens the list and the system Downloads folder. Browserust keeps tabs with active transfers out of automatic unloading. Browser security prompts, site restrictions and file permissions still apply.
+- **Personalization** — Use **Customize → Theme designer** for six palettes, individual colors, and theme export/import. **Layout and toolbar** adjusts button order, spacing, address field corners, search field size, opacity, vertical placement, tiles and wallpaper framing.
+
+## Getting started
 
 - **Default browser** — Install Browserust, then open **Settings → Set as default browser**. Confirm the change in your system settings if prompted. Choose Browserust for both HTTP and HTTPS. A link from another app opens in a regular tab in the current window or starts Browserust. Apps using an embedded viewer can ignore this choice.
-- **Extensions** — Open the puzzle button and select **Add** in the gallery. Browserust downloads a package over HTTPS, verifies its digest and shows a site access review. Choose **Install extension** to finish. You can also paste a direct HTTPS link, choose a local ZIP or XPI, or use the puzzle icon beside a compatible file in Downloads. The four original extensions remain available offline. Review the [supported Manifest V3 features](extensions/README.md) before installing third-party code. Browserust does not install directly from Chrome or Firefox stores. Scripts and styles can read or transmit data. Only install extensions you trust. Reopen older tabs after saving your work.
+- **Extensions** — The puzzle button opens **Installed extensions** with controls for installed Chrome and portable extensions. On Windows, select **Open** under an enabled extension to use its popup, side panel or settings. You can also right-click a regular page and choose **Edit Cookies** for Cookie Editor or **Extensions** for other supported tools. Choose **Manage extensions** on the right, then **Add** in the gallery. Browserust downloads the package over HTTPS, verifies its digest, saves a copy in Downloads and shows a site access review. Choose **Install extension** to finish. You can also paste a direct HTTPS link, choose a local ZIP or XPI, or use the puzzle icon beside a compatible file in Downloads. The four original extensions remain available offline. Review the [supported Manifest V3 features](extensions/README.md) before installing third-party code. The portable gallery is independent of the Windows Chrome extension manager. Scripts and styles can read or transmit data. Only install extensions you trust. Reopen older tabs after saving your work.
 - **Session recovery** — When you close the window, choose **Save & quit**, **Close tabs & quit**, or **Cancel**. On the next launch, choose **Restore** to reopen saved page addresses or **Dismiss** to forget them. Turn on **Settings → Restore regular tabs on startup** to reopen saved tabs automatically. Private tabs, form contents, scroll positions and page navigation stacks are excluded. Pinned pages reopen separately. Closing the window with only blank or private tabs keeps an unclaimed restore offer.
 
 | Layout and toolbar | Choosing what to keep |
@@ -31,7 +41,7 @@ On Ubuntu, run `sudo apt install ./Browserust-2.1.0-Ubuntu24-amd64.deb` in the d
 
 ## Privacy tools
 
-- **Ad blocker** — Domain and ad-resource path rules run locally in the system engine. Browserust also hides common ad containers with a static style when scripting is enabled. Use the shield to turn filtering off, block more domains or allow a site. Reload after changing settings. Exceptions match the exact top-level site. Filters may miss ads, especially those delivered inside a video or article, and may occasionally interfere with a page.
+- **Ad blocker** — The shield is on by default for all sites, including private tabs. It checks requests, rejects known ad pop-ups and hides ad slots even when a page inserts them later. You can block an additional domain, pause filtering for one exact site or turn it off globally. Reload the page after a change. See [how filtering works](docs/filtering.md) for YouTube support and limits.
 - **Password vault** — Open **Menu → Password vault**. Create a passphrase of at least 12 characters. Add a login or generate a 24-character password. The vault hides the page while open, reveals a password for up to 15 seconds on request, and locks when you leave it, switch tabs or spend two minutes idle. Save edits before leaving. Password entry is manual. Browserust does not capture site logins, copy vault passwords to the clipboard or inject them into pages.
 - **Storage** — The vault stores both login metadata and passwords in a separate encrypted file called `vault.br` beside `profile.json`. It uses [Argon2id](https://www.rfc-editor.org/rfc/rfc9106.html#section-4) with 64 MiB of memory, three passes and four lanes, plus [XChaCha20-Poly1305](https://docs.rs/chacha20poly1305/0.10.1/chacha20poly1305/) with a fresh nonce on each save. Browserust has no sync or recovery service. **Losing the passphrase or the file means losing access.** Check your own OS backup and folder sync settings. A temporary profile is discarded on exit.
 - **Network** — No Browserust account, telemetry, remote rule downloads or cloud database. Search suggestions stay local. Searches go to your selected provider. The optional speed test opens Cloudflare when clicked. Sites, extensions, operating systems and system engines can make their own network requests.
@@ -79,6 +89,8 @@ Use the arrow keys and Enter to choose a search result. Escape dismisses the act
 
 On Windows, the Rust interface paints changed strips directly to the desktop without a separate OpenGL renderer. WebView2 handles web content. New tabs, saved groups and restored tabs can wait until selected before starting a web view.
 
+**Settings → Memory saver → Reduce memory on active pages** is on by default on Windows. Browserust gives pages ten seconds after loading, then asks WebView2 for a lower memory target. The page stays interactive and the browser leaves the video quality and playback rate alone. Windows may page out less-used data, so turning this off can help if switching back or interacting with a busy page feels slower. The [WebView2 memory target](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_19#put_memoryusagetargetlevel) is a request and has no fixed RAM limit.
+
 **Sleep on tab switch** is on by default unless you already chose a different idle policy. Browserust releases eligible background pages after checking for active playback and common edited form fields. Pinned pages and both sides of split view are excluded. The check is best effort. Custom editors, frames and sites with scripting disabled may lose state. Pin important work first.
 
 **An unloaded page reloads from its address. Playback, unsaved forms, scroll position and page history can be lost.** For faster switching or stateful sites, turn off **Settings → Memory saver → Sleep on tab switch**. Windows requests an immediate reversible pause for eligible hidden pages. macOS and Linux use their WebKit scheduling policies. Choose **Keep 3 recent tabs ready** for a 30-second grace period on older pages, or set a 5, 15 or 60 minute timer. The manual unload and **Force unload on every switch** options can include pinned tabs.
@@ -91,7 +103,7 @@ Browserust keeps preferences, saved tab groups, bookmarks, reading links, up to 
 
 Private tabs request the platform's private browsing mode and skip Browserust history, bookmarks, groups, session restore and the download list. Files you download still remain on disk. Private browsing does not hide traffic from websites or network operators. Clear history and engine site data separately under **Privacy**.
 
-The platform engines contain non-Rust components. Website compatibility, permissions, pop-ups, downloads, background activity and media support vary by engine. Alongside the ZIP manager, Windows has experimental unpacked WebView2 extension support with separate site storage. Only load trusted code. Keep the system engine updated and check the release page for app updates.
+The platform engines contain non-Rust components. Website compatibility, permissions, pop-ups, downloads, background activity and media support vary by engine. Windows uses WebView2 for compatible Chromium extensions. Existing installations retain their selected profile. Only load trusted code. Keep the system engine updated and check the release page for app updates.
 
 ## Build and test
 
@@ -103,7 +115,7 @@ cargo run --locked --release -- --smoke-test
 cargo run --locked --release
 ```
 
-The offline smoke test uses a loopback HTTP server and a disposable profile. It exercises page loading, back and forward navigation, regular and private cookie isolation, profile persistence, tab unloading, reopening, split view, tab wake-up and native filtering. It makes a second loopback host serve a script, then verifies blocking, disabling, re-enabling and a site exception. On macOS it invokes the native Back menu item.
+The offline smoke test uses a loopback HTTP server and a disposable profile. It exercises page loading, back and forward navigation, regular and private cookie isolation, profile persistence, tab unloading, reopening, split view, tab wake-up and native filtering. It tests cross-origin and same-site ad scripts, a delayed ad slot, a normal control script, disabling and re-enabling protection and an exact site exception. On macOS it invokes the native Back menu item.
 
 For offline interface previews run `cargo run --locked --release --features screenshots -- --screenshots`. The app renders sample profiles to `target/previews`. The preview code is excluded from distributed builds.
 
@@ -111,4 +123,4 @@ For offline interface previews run `cargo run --locked --release --features scre
 
 ## Credits
 
-The application uses [egui](https://github.com/emilk/egui) and [Wry](https://github.com/tauri-apps/wry). Bundled assets include [Manrope](assets/MANROPE-LICENSE.txt), [Lucide](assets/LUCIDE-LICENSE.txt) and [Simple Icons](assets/SIMPLE-ICONS-LICENSE.md). Brand marks identify their respective services. The three landscape wallpapers were generated for Browserust.
+Filtering uses [adblock-rust](assets/ADBLOCK-LICENSE.txt), [EasyList](assets/EASYLIST-LICENSE.txt) and [AdAway](assets/ADAWAY-LICENSE.txt). The application uses [egui](https://github.com/emilk/egui) and [Wry](https://github.com/tauri-apps/wry). Bundled assets include [Manrope](assets/MANROPE-LICENSE.txt), [Lucide](assets/LUCIDE-LICENSE.txt) and [Simple Icons](assets/SIMPLE-ICONS-LICENSE.md). Brand marks identify their respective services. The three landscape wallpapers were generated for Browserust.

@@ -143,6 +143,10 @@ impl Browser {
         let p = ui.painter();
         p.rect_filled(r, 0., t.bar);
         p.line_segment([r.left_top(), r.left_bottom()], Stroke::new(1_f32, t.line));
+        #[cfg(windows)]
+        if self.panel == Panel::Extensions && self.extension_header(ui, r) {
+            return;
+        }
         let (glyph, title) = match self.panel {
             Panel::Menu => ("compass", "Browserust"),
             Panel::Themes => ("palette", "Theme designer"),
@@ -224,7 +228,12 @@ impl Browser {
         let mut u = ui.new_child(UiBuilder::new().max_rect(a).id_salt(("drawer", title)));
         u.set_clip_rect(a);
         u.spacing_mut().item_spacing.y = 5.;
+        let extensions = self.panel == Panel::Extensions;
+        if extensions {
+            self.extension_tabs(&mut u);
+        }
         ScrollArea::vertical()
+            .id_salt(("panel-scroll", extensions && self.addons.manage))
             .auto_shrink([false, false])
             .show(&mut u, |ui| {
                 ui.set_width(ui.available_width());
@@ -761,6 +770,8 @@ impl Browser {
         ui.separator();
         self.default_browser(ui);
         ui.separator();
+        self.sign_in_settings(ui);
+        ui.separator();
         section(ui, "Startup and home");
         self.dirty |= toggle(
             ui,
@@ -858,6 +869,18 @@ impl Browser {
         }
         ui.separator();
         section(ui, "Memory saver");
+        #[cfg(windows)]
+        {
+            let mut reduce = !self.data.standard_page_memory;
+            if toggle(ui, t, "Reduce memory on active pages", &mut reduce) {
+                self.data.standard_page_memory = !reduce;
+                self.dirty = true;
+            }
+            hint(
+                ui,
+                "Ask WebView2 to release unused memory after loading. Turn this off if pages feel slower.",
+            );
+        }
         let live = self.tabs.iter().filter(|tab| tab.view.is_some()).count();
         let other = self
             .tabs
@@ -987,21 +1010,27 @@ impl Browser {
     pub fn unpacked_extensions(&mut self, ui: &mut Ui) {
         let t = self.theme();
         ui.separator();
-        section(ui, "WebView2 developer mode");
-        if toggle(ui, t, "Load unpacked extensions", &mut self.data.extensions) {
+        section(ui, "Developer folders");
+        let mut enabled = !self.data.disable_chrome;
+        if toggle(ui, t, "Run Chrome extensions", &mut enabled) {
+            self.data.disable_chrome = !enabled;
             self.dirty = true;
-            if self.data.extensions
-                && std::fs::create_dir_all(self.root.join("Extensions")).is_err()
-            {
-                self.data.extensions = false;
-                self.flash("Cannot create the extensions folder")
+            self.flash("Restart to change the extension runtime");
+        }
+        let mut folders = self.data.developer_folders.unwrap_or(self.data.extensions);
+        if enabled && toggle(ui, t, "Load developer folders", &mut folders) {
+            if folders && std::fs::create_dir_all(self.root.join("Extensions")).is_err() {
+                self.flash("Could not create extension folder");
+            } else {
+                self.data.developer_folders = Some(folders);
+                self.dirty = true;
             }
         }
         hint(
             ui,
-            "Experimental. Restart to apply. Uses separate site storage. Only load trusted extensions. They can read page data.",
+            "Developer folders load trusted, unpacked extensions at startup. Restart after changing these settings.",
         );
-        if self.data.extensions && self.row(ui, "copy", "Copy extension directory", "") {
+        if enabled && folders && self.row(ui, "copy", "Copy extension directory", "") {
             ui.ctx()
                 .copy_text(self.root.join("Extensions").display().to_string());
             self.flash("Path copied")
@@ -1028,6 +1057,8 @@ impl Browser {
         if self.row(ui, "lock-keyhole", "Password vault", "Local") {
             self.panel(Panel::Vault)
         }
+        ui.separator();
+        self.sign_in_settings(ui);
         ui.separator();
         section(ui, "Browsing data");
         self.dirty |= toggle(ui, t, "Pause browsing history", &mut self.data.forget);
@@ -1378,15 +1409,22 @@ impl Browser {
             }
         } else if p == Panel::Downloads {
             if self.row(ui, "folder-open", "Open Downloads folder", "")
-                && let Some(path) = directories::UserDirs::new()
-                    .and_then(|d| d.download_dir().map(|p| p.to_owned()))
+                && let Some(path) = self.download_folder.clone()
             {
+                let _ = std::fs::create_dir_all(&path);
                 open_folder(path);
+            }
+            let active: usize = self.tabs.iter().map(|tab| tab.transfers).sum();
+            if active != 0 {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(format!("{active} in progress"));
+                });
             }
             if !self.downloads.is_empty() {
                 hint(
                     ui,
-                    "Click a download to copy its path. Choose the puzzle icon to review an extension ZIP or XPI.",
+                    "Click a CRX to review it. Use the puzzle icon for ZIP or XPI extensions. Click other files to copy their path.",
                 )
             }
         }
@@ -1586,7 +1624,15 @@ impl Browser {
                         }
                     }
                 }
-                4 if p == Panel::Downloads => self.review_file(std::path::Path::new(&u)),
+                #[cfg(windows)]
+                0 if p == Panel::Downloads
+                    && std::path::Path::new(&u)
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("crx")) =>
+                {
+                    self.review_file(ui.ctx(), std::path::Path::new(&u));
+                }
+                4 if p == Panel::Downloads => self.review_file(ui.ctx(), std::path::Path::new(&u)),
                 _ if p == Panel::Downloads => {
                     ui.ctx().copy_text(u);
                     self.flash("Download details copied")

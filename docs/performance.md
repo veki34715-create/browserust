@@ -2,6 +2,36 @@
 
 Browserust can display a new tab without starting WebView2. Background tabs opened from shortcuts or a saved group store URLs until selected. A loaded page can also be explicitly unloaded. A sleeping page loses playback, form state and its navigation stack.
 
+## Active video playback on Windows
+
+The **Reduce memory on active pages** setting under **Settings → Memory saver** is on by default. Ten seconds after each document finishes loading, the browser requests a lower [WebView2 memory target](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_19#put_memoryusagetargetlevel). The request leaves scripts and media running. Loading a new document resets the target. Browserust does not periodically force a working set trim or cap the JavaScript heap. Background suspension and unloading are separate settings.
+
+The Windows process group includes the Rust interface, WebView2, page renderers, the GPU process and services such as audio and networking. A single tab can therefore account for several processes. Private working set counts their private resident RAM. Private commit counts the memory allocated to them, including data that can be paged out. WebView2 can reduce the first figure even if the second changes very little. Reusing paged-out data can add latency. Switch off the active-page setting if you notice slow interactions.
+
+### Playback measurements
+
+These are paired runs of an optimized Windows diagnostic build on one PC with the setting off and on. Both used the same desktop YouTube watch page in a signed-out, temporary profile with the built-in shield. The local test used a silent, synthetic H.264 video at 30 frames per second served over loopback. The playback checks ran in sequence. Some build and smoke checks ran during the local video tests.
+
+| Workload and sample window | Resident MiB off → on | Private commit MiB off → on | Peak resident sample MiB off → on | Dropped frames in window off → on |
+| --- | ---: | ---: | ---: | ---: |
+| YouTube 240p, 62–122 s | 410.2 → 187.4 | 578 → 590 | 582.2 → 598.3 | 0 → 0 |
+| Local 1080p, 30–54 s | 153.8 → 67.0 | 271 → 269 | 174.0 → 172.4 | 0 → 0 |
+
+Resident memory fell by 54% during the measured YouTube interval. A separate pair of development runs using the same memory policy showed a 42% reduction. The allocated memory stayed similar and the initial peak could still approach 600 MiB. These results do not predict a fixed percentage on other videos or with a signed-in profile.
+
+### Repeating the comparison
+
+Use PowerShell 7 from the repository root. The optional diagnostic build opens the specified URL in a new temporary profile for each run. It mutes and loops the video, declines optional cookies on supported YouTube consent prompts, and reads playback and process counters every four seconds. The regular application omits this test code.
+
+```powershell
+cargo build --locked --release --features screenshots
+$clip = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
+./tools/measure-video.ps1 -Page $clip -Extended -Label standard -StandardMemory
+./tools/measure-video.ps1 -Page $clip -Extended -Label saver
+```
+
+The [video sampler](../tools/measure-video.ps1) writes CSV measurements and frame diagnostics in `target`. The extended comparison uses the median from 62 through 122 seconds. The short check uses 30 through 54 seconds. Compare runs at the same resolution and speed and confirm frames are advancing. The sampler rejects stalled runs. Check initial peaks, dropped frames and private commit alongside the median. Signed-in accounts, other extensions, page content, window size, playback resolution and machine load can all change the results.
+
 ## Windows 2.1 compared with 2.0
 
 One Windows desktop, temporary profiles, optimized diagnostic executables and the same loopback workload. Each pair is **2.0.0 / 2.1.0**. These samples describe a settled start page and lightweight local pages. Startup peaks, restored web pages, browser extensions, real sites, custom photos and other hardware can change the results. The two resource runs overlapped and some compilation also ran during sampling.

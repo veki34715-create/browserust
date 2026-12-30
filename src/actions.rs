@@ -88,7 +88,16 @@ impl Browser {
         self.dismiss_search();
         self.home_highlight = None;
         self.engine_picker = false;
+        #[cfg(windows)]
+        self.chrome.close_surface();
         self.panel = p;
+        if p == Panel::Extensions {
+            self.addons.manage = false;
+            #[cfg(windows)]
+            if self.ext && !self.data.disable_chrome && !self.tabs[self.active].private {
+                self.chrome.refresh_list();
+            }
+        }
         if p == Panel::Vault {
             self.find = None;
             self.focus_find = false;

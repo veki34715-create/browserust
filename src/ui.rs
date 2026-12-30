@@ -220,6 +220,12 @@ impl Browser {
                     } else {
                         362.
                     };
+                    #[cfg(windows)]
+                    let w = if self.panel == Panel::Extensions {
+                        self.chrome.panel_width(r.width())
+                    } else {
+                        w
+                    };
                     r.max.x -= w;
                     Some(Rect::from_min_size(r.right_top(), vec2(w, r.height())))
                 } else {
@@ -365,7 +371,7 @@ impl Browser {
                     self.command(&c, key, false)
                 }
             }
-            x += 33.;
+            x += if self.data.layout.compact { 31. } else { 33. };
         }
         let mut end = r.right() - 5.;
         let protected = self.blocker.error().is_none()
@@ -373,7 +379,7 @@ impl Browser {
                 .data
                 .protection
                 .enabled_for(&self.tabs[self.active].url);
-        for (name, tip, panel) in [
+        let tools = [
             ("ellipsis", "Browser menu", Panel::Menu),
             ("library", "Bookmarks  Ctrl+Shift+O", Panel::Bookmarks),
             ("download", "Downloads  Ctrl+J", Panel::Downloads),
@@ -394,7 +400,10 @@ impl Browser {
             ("history", "History  Ctrl+H", Panel::History),
             ("book-open", "Reading list", Panel::Reading),
             ("settings", "Settings", Panel::Settings),
-        ] {
+        ];
+        for (name, tip, panel) in
+            std::iter::once(tools[0]).chain(self.data.layout.order().map(|i| tools[i + 1]))
+        {
             if matches!(panel, Panel::History | Panel::Reading | Panel::Settings)
                 && !self.data.show_more_tools
             {
@@ -427,7 +436,7 @@ impl Browser {
                 p.circle_filled(b.center() + vec2(7., -6.), 4., t.bar);
                 p.circle_filled(b.center() + vec2(7., -6.), 3., t.accent);
             }
-            end -= 35.;
+            end -= if self.data.layout.compact { 31. } else { 35. };
         }
         let field = Rect::from_min_max(pos2(x + 6., y - 16.), pos2(end - 6., y + 16.));
         let tab = &self.tabs[self.active];
@@ -437,7 +446,7 @@ impl Browser {
         let accent = if private { rgb(0xb598ff) } else { t.accent };
         p.rect_filled(
             field,
-            16.,
+            self.data.layout.toolbar_radius(),
             if private && !self.data.light {
                 rgb(0x221d32)
             } else {
@@ -446,7 +455,7 @@ impl Browser {
         );
         p.rect_stroke(
             field,
-            16.,
+            self.data.layout.toolbar_radius(),
             Stroke::new(
                 if selected { 1.4_f32 } else { 1. },
                 if selected {
@@ -531,6 +540,30 @@ impl Browser {
             right -= 54.;
             if h.clicked() {
                 self.command(&c, "K", false)
+            }
+        }
+        #[cfg(windows)]
+        if !private
+            && !selected
+            && field.width() > 285.
+            && chrome::store_id(&self.tabs[self.active].url).is_some()
+        {
+            let caption = if field.width() > 425. {
+                "Add to Browserust"
+            } else {
+                "Add"
+            };
+            let w = if field.width() > 425. { 135. } else { 53. };
+            let chip = center(pos2(right - w * 0.5 - 4., y), w, 25.);
+            let hit = ui
+                .interact(chip, ui.id().with("store-install"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Download from the Chrome Web Store and review permissions");
+            p.rect_filled(chip, 7., t.accent);
+            text(&p, chip.center(), caption, bold(12.), ink_on(t.accent));
+            right -= w + 9.;
+            if hit.clicked() {
+                self.review_chrome(&c, self.tabs[self.active].url.clone(), None);
             }
         }
         if site.clicked() {

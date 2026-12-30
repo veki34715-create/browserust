@@ -5,8 +5,44 @@ use super::*;
 const WARM_TABS: usize = 3;
 const GRACE: Duration = Duration::from_secs(30);
 
+// Give the document time to finish loading and compiling scripts. Only
+// transition once per load. Repeated calls during playback can fault the
+// same pages back into memory and cause stutter.
+#[cfg(windows)]
+const SETTLE: Duration = Duration::from_secs(10);
+
+#[cfg(windows)]
+#[derive(Default)]
+struct PageMemory {
+    loaded: Option<Instant>,
+    low: bool,
+}
+
+#[cfg(windows)]
+impl PageMemory {
+    fn target(&self, now: Instant, enabled: bool) -> (bool, Option<Duration>) {
+        if enabled && let Some(loaded) = self.loaded {
+            let age = now.saturating_duration_since(loaded);
+            if age >= SETTLE {
+                return (true, None);
+            }
+            return (false, Some(SETTLE - age));
+        }
+        (false, None)
+    }
+
+    fn set(&mut self, view: &WebView, low: bool) {
+        if self.low != low {
+            platform::low_memory(view, low);
+            self.low = low;
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Pause {
+    #[cfg(windows)]
+    memory: PageMemory,
     check: Option<Receiver<bool>>,
     protected: bool,
     // The pending completion handler checks this exact request, even if the
@@ -16,6 +52,27 @@ pub struct Pause {
 }
 
 impl Pause {
+    #[cfg(windows)]
+    pub fn loading(&mut self, finished: bool) {
+        self.memory.loaded = finished.then(Instant::now);
+    }
+
+    #[cfg(windows)]
+    fn foreground(&mut self, view: &WebView, enabled: bool) -> Option<Duration> {
+        let (low, next) = self.memory.target(Instant::now(), enabled);
+        self.memory.set(view, low);
+        next
+    }
+
+    // Use this only for hidden views that stay live (e.g. background audio).
+    // For suspended views WebView2 owns the memory level until Resume.
+    fn background(&mut self, _view: &WebView) {
+        #[cfg(windows)]
+        if self.ticket.is_none() {
+            self.memory.set(_view, true);
+        }
+    }
+
     pub fn has_edits(&self) -> bool {
         self.protected
     }
@@ -99,6 +156,8 @@ impl Pause {
         let Ok(engine) = view.webview().cast::<ICoreWebView2_3>() else {
             return;
         };
+        // Avoid mixing a manually lowered target with an outstanding suspend.
+        self.memory.set(view, false);
         let ticket = std::rc::Rc::new(std::cell::Cell::new(None));
         let current = std::rc::Rc::downgrade(&ticket);
         self.ticket = Some(ticket);
@@ -185,6 +244,7 @@ impl Browser {
                 && t.view.is_some()
                 && t.inactive.is_some()
                 && !t.pinned
+                && t.transfers == 0
                 && !t.busy
                 && !t.visible
         };
@@ -205,11 +265,20 @@ impl Browser {
             if tab.pinned || self.data.keep_running {
                 tab.pause.resume(view);
             }
+            if tab.visible {
+                #[cfg(windows)]
+                if let Some(delay) = tab.pause.foreground(view, !self.data.standard_page_memory) {
+                    wait(delay);
+                }
+                continue;
+            }
             if !eligible(i, tab) {
+                tab.pause.background(view);
                 continue;
             }
             if automatic && !tab.pause.paused() {
                 if audible(view) {
+                    tab.pause.background(view);
                     wait(GRACE);
                     continue;
                 }
@@ -238,6 +307,7 @@ impl Browser {
                         // Spread expensive native view destruction over multiple frames.
                         wait(Duration::from_millis(32));
                     } else if audible(view) {
+                        tab.pause.background(view);
                         wait(GRACE);
                     } else {
                         tab.sleep();
@@ -248,9 +318,14 @@ impl Browser {
                 }
                 wait(after - elapsed);
             }
+            if self.data.keep_running {
+                tab.pause.background(view);
+                continue;
+            }
             #[cfg(windows)]
-            if !self.data.keep_running && tab.pause.ticket.is_none() {
+            if tab.pause.ticket.is_none() {
                 if audible(view) {
+                    tab.pause.background(view);
                     wait(GRACE);
                 } else {
                     tab.pause.request(view, ctx);
@@ -266,6 +341,45 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn target_waits_for_a_completed_page_and_stops_scheduling() {
+        let start = Instant::now();
+        let mut page = PageMemory::default();
+        assert_eq!(page.target(start, true), (false, None));
+        page.loaded = Some(start);
+        assert_eq!(page.target(start, true), (false, Some(SETTLE)));
+        let tick = Duration::from_millis(1);
+        assert_eq!(
+            page.target(start + SETTLE - tick, true),
+            (false, Some(tick))
+        );
+        assert_eq!(page.target(start + SETTLE, true), (true, None));
+        assert_eq!(page.target(start + SETTLE * 8, true), (true, None));
+        assert_eq!(page.target(start + SETTLE * 8, false), (false, None));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn foreground_opt_out_persists_and_navigation_cancels_the_old_deadline() {
+        let old: Profile = serde_json::from_str("{}").unwrap();
+        assert!(!old.standard_page_memory);
+        let mut opted = old;
+        opted.standard_page_memory = true;
+        let saved = serde_json::to_string(&opted).unwrap();
+        let mut restored: Profile = serde_json::from_str(&saved).unwrap();
+        restored.normalize();
+        assert!(restored.standard_page_memory);
+        let mut pause = Pause::default();
+        pause.loading(true);
+        assert!(pause.memory.loaded.is_some());
+        pause.loading(false);
+        assert_eq!(
+            pause.memory.target(Instant::now() + SETTLE * 2, true),
+            (false, None)
+        );
+    }
+
     #[test]
     fn recent_keeps_three_newest_by_time_independent_of_tab_order() {
         let mut recent = Recent::default();

@@ -3,47 +3,69 @@ use ::windows::core::{HSTRING, Interface, PWSTR, w};
 use egui::Context;
 use std::{cell::RefCell, path::Path, rc::Rc};
 use webview2_com::{
-    Microsoft::Web::WebView2::Win32::*, WebResourceRequestedEventHandler, take_pwstr,
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler, Microsoft::Web::WebView2::Win32::*,
+    WebResourceRequestedEventHandler, take_pwstr,
 };
 use wry::{WebView, WebViewExtWindows};
 
-/// Pre-filter by host in WebView2, so the common case of an ordinary resource
-/// need not cross into Rust on the UI thread. The event handler then checks
-/// actual URL authority and label boundaries before substituting a response.
+// Install before the first site script runs, including on subsequent
+// navigations. Keep the registration with its tab so settings can revoke it.
+// With exceptions, let the host make the per-navigation decision instead of
+// sharing the user's allowlist with frame scripts.
+pub(crate) fn early_filter(
+    view: &WebView,
+    id: &mut Option<String>,
+    on: bool,
+) -> Result<(), String> {
+    let webview = view.webview();
+    if let Some(key) = id.as_deref() {
+        if !on {
+            unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(key)) }
+                .map_err(|e| format!("Could not disable the page filter. {e}"))?;
+            *id = None;
+        }
+    } else if on {
+        let registration = Rc::new(RefCell::new(None));
+        let result = registration.clone();
+        let js = HSTRING::from(format!("({})(null)", include_str!("layout.js")));
+        AddScriptToExecuteOnDocumentCreatedCompletedHandler::wait_for_async_operation(
+            Box::new(move |handler| unsafe {
+                webview
+                    .AddScriptToExecuteOnDocumentCreated(&js, &handler)
+                    .map_err(Into::into)
+            }),
+            Box::new(move |status, key| {
+                status?;
+                *result.borrow_mut() = Some(key);
+                Ok(())
+            }),
+        )
+        .map_err(|e| format!("Could not prepare early page filtering. {e}"))?;
+        *id = registration.take();
+    }
+    Ok(())
+}
+
+// Two native filters cover all network requests. Registering thousands of
+// wildcard filters per WebView makes tab creation and wake-up expensive.
 fn filters(webview: &ICoreWebView2, old: &Rules, new: &Rules) -> ::windows::core::Result<()> {
+    if old.blocked.is_empty() == new.blocked.is_empty() {
+        return Ok(());
+    }
     let v22 = webview.cast::<ICoreWebView2_22>().ok();
     let all = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
     let sources = COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL;
-    unsafe {
-        if old.blocked.is_empty() != new.blocked.is_empty() {
-            for dir in super::AD_PATHS {
-                let pattern = HSTRING::from(format!("*{dir}*"));
-                match (&v22, new.blocked.is_empty()) {
-                    (Some(v), false) => v.AddWebResourceRequestedFilterWithRequestSourceKinds(
-                        &pattern, all, sources,
-                    )?,
-                    (Some(v), true) => v.RemoveWebResourceRequestedFilterWithRequestSourceKinds(
-                        &pattern, all, sources,
-                    )?,
-                    (None, false) => webview.AddWebResourceRequestedFilter(&pattern, all)?,
-                    (None, true) => webview.RemoveWebResourceRequestedFilter(&pattern, all)?,
+    for pattern in [w!("https://*"), w!("http://*")] {
+        unsafe {
+            match (&v22, new.blocked.is_empty()) {
+                (Some(v), false) => {
+                    v.AddWebResourceRequestedFilterWithRequestSourceKinds(pattern, all, sources)?
                 }
-            }
-        }
-        for host in new.blocked.difference(&old.blocked) {
-            let pattern = HSTRING::from(format!("*://*{host}*"));
-            if let Some(v) = &v22 {
-                v.AddWebResourceRequestedFilterWithRequestSourceKinds(&pattern, all, sources)?;
-            } else {
-                webview.AddWebResourceRequestedFilter(&pattern, all)?;
-            }
-        }
-        for host in old.blocked.difference(&new.blocked) {
-            let pattern = HSTRING::from(format!("*://*{host}*"));
-            if let Some(v) = &v22 {
-                v.RemoveWebResourceRequestedFilterWithRequestSourceKinds(&pattern, all, sources)?;
-            } else {
-                webview.RemoveWebResourceRequestedFilter(&pattern, all)?;
+                (Some(v), true) => {
+                    v.RemoveWebResourceRequestedFilterWithRequestSourceKinds(pattern, all, sources)?
+                }
+                (None, false) => webview.AddWebResourceRequestedFilter(pattern, all)?,
+                (None, true) => webview.RemoveWebResourceRequestedFilter(pattern, all)?,
             }
         }
     }
@@ -95,29 +117,50 @@ impl Engine {
             let rules = rules.borrow();
             unsafe {
                 let mut uri = PWSTR::null();
-                args.Request()?.Uri(&mut uri)?;
+                let request = args.Request()?;
+                request.Uri(&mut uri)?;
+                let uri = take_pwstr(uri);
+                let mut method = PWSTR::null();
+                request.Method(&mut method)?;
+                let method = take_pwstr(method);
                 let mut kind = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
                 let _ = args.ResourceContext(&mut kind);
-                let subresource = matches!(
-                    kind,
-                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE
-                        | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT
-                        | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA
-                        | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET
-                );
-                if !rules.matches(&take_pwstr(uri), subresource) {
-                    return Ok(());
-                }
-                if !rules.exceptions.is_empty()
-                    && let Some(webview) = source
-                {
-                    let mut top = PWSTR::null();
-                    if webview.Source(&mut top).is_ok()
-                        && super::domain(&take_pwstr(top))
-                            .is_some_and(|host| rules.exceptions.contains(&host))
-                    {
-                        return Ok(());
+                let resource = match kind {
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => {
+                        // Both top-level navigations and iframe loads report DOCUMENT.
+                        let mut dest = PWSTR::null();
+                        if request
+                            .Headers()
+                            .and_then(|h| h.GetHeader(w!("Sec-Fetch-Dest"), &mut dest))
+                            .is_ok()
+                            && matches!(take_pwstr(dest).as_str(), "iframe" | "frame")
+                        {
+                            "subdocument"
+                        } else {
+                            "document"
+                        }
                     }
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST
+                    | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH => "xhr",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
+                    _ => "other",
+                };
+                let mut top = PWSTR::null();
+                let top = if let Some(webview) = source
+                    && webview.Source(&mut top).is_ok()
+                {
+                    take_pwstr(top)
+                } else {
+                    String::new()
+                };
+                if !rules.blocks_request(&uri, &top, resource, &method) {
+                    return Ok(());
                 }
                 let response = env.CreateWebResourceResponse(
                     None,

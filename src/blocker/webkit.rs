@@ -1,7 +1,7 @@
 use super::Rules;
 use serde_json::json;
 
-fn rules_json(rules: &Rules) -> String {
+fn rules_json(rules: &Rules, extended: bool) -> String {
     let mut list: Vec<_> = rules
         .blocked
         .iter()
@@ -9,7 +9,7 @@ fn rules_json(rules: &Rules) -> String {
             // Anchor at the authority and require a port or the end of the host.
             // This excludes lookalike domains and hostnames embedded in URL paths.
             let host = domain.replace('.', r"\.");
-            let pattern = format!(r"^https?://([^/?#@]*@)?([a-z0-9._-]+\.)?{host}\.?(:[0-9]+)?/");
+            let pattern = format!(r"^https?://([^/?#]*[.@])?{host}\.?(:[0-9]+)?/");
             json!({
                 "trigger": {"url-filter": pattern},
                 "action": {"type": "block"}
@@ -17,12 +17,31 @@ fn rules_json(rules: &Rules) -> String {
         })
         .collect();
     if !rules.blocked.is_empty() {
+        for site in [r"youtube\.com", r"youtube-nocookie\.com"] {
+            list.extend(super::VIDEO_AD_PATHS.iter().map(|path| {
+                let pattern = format!(r"^https?://([^/?#]*[.@])?{site}\.?(:[0-9]+)?{path}/?([?#].*)?$");
+                json!({
+                    "trigger": {"url-filter": pattern, "resource-type": ["raw","image","script","media"]},
+                    "action": {"type":"block"}
+                })
+            }));
+        }
         list.extend(super::AD_PATHS.iter().map(|dir| {
             json!({
                 "trigger": {
                     "url-filter": format!("^https?://[^?#]*{dir}"),
-                    "url-filter-is-case-sensitive": true,
-                    "resource-type": ["script","image","media","style-sheet"]
+                    "url-filter-is-case-sensitive": false,
+                    "resource-type": ["script","image","media","style-sheet","raw"]
+                },
+                "action": {"type":"block"}
+            })
+        }));
+        list.extend(super::AD_FILES.iter().map(|file| {
+            let file = file.replace('.', r"\.");
+            json!({
+                "trigger": {
+                    "url-filter": format!(r"^https?://[^?#]*/{file}([?#].*)?$"),
+                    "resource-type": ["script","image","media","style-sheet","raw"]
                 },
                 "action": {"type":"block"}
             })
@@ -41,7 +60,21 @@ fn rules_json(rules: &Rules) -> String {
             "action": {"type": "ignore-previous-rules"}
         }));
     }
-    serde_json::Value::Array(list).to_string()
+    let basic = serde_json::Value::Array(list).to_string();
+    if !extended || rules.blocked.is_empty() {
+        return basic;
+    }
+    // Concatenate the arrays without materializing tens of thousands of
+    // JSON objects on the UI thread. User rules take precedence over EasyList.
+    let mut source = String::from_utf8(super::easylist::unpack(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/webkit.z"
+    ))))
+    .unwrap();
+    source.pop();
+    source.push(',');
+    source.push_str(&basic[1..]);
+    source
 }
 
 #[cfg(not(windows))]
@@ -72,6 +105,8 @@ mod compiler {
         compiling: Option<(Instant, ResultSlot, [u8; 32])>,
         current: Option<([u8; 32], native::Filter)>,
         enabled: bool,
+        fallback: Option<Rules>,
+        basic_only: bool,
     }
 
     impl Engine {
@@ -82,6 +117,8 @@ mod compiler {
                 compiling: None,
                 current: None,
                 enabled: false,
+                fallback: None,
+                basic_only: false,
             }
         }
 
@@ -89,6 +126,7 @@ mod compiler {
             self.queued = Some(rules);
             // Old in-flight callbacks retain only their own detached slot.
             self.compiling = None;
+            self.fallback = None;
         }
 
         pub(in crate::blocker) fn ready(&self) -> bool {
@@ -103,7 +141,7 @@ mod compiler {
             if let Some(rules) = self.queued.take() {
                 // Switching protection back on can reuse the last compiled list.
                 // Recheck the whole policy, including any site exceptions.
-                let source = rules_json(&rules);
+                let source = rules_json(&rules, !self.basic_only);
                 let key: [u8; 32] = Sha256::digest(source.as_bytes()).into();
                 if rules.blocked.is_empty() || self.current.as_ref().is_some_and(|(k, _)| *k == key)
                 {
@@ -117,19 +155,29 @@ mod compiler {
                     .map_err(|e| format!("Could not open the content filter folder. {e}"))?;
                 let result = ResultSlot::default();
                 native::compile(&self.path, source, result.clone())?;
+                if !self.basic_only {
+                    self.fallback = Some(rules);
+                }
                 self.compiling = Some((Instant::now(), result, key));
             }
             if let Some((started, slot, key)) = &self.compiling {
                 if let Some(result) = slot.take() {
                     let key = *key;
                     self.compiling = None;
+                    if result.is_err() && self.retry_basic(ctx) {
+                        return Ok(());
+                    }
+                    self.fallback = None;
                     self.current = Some((key, result?));
                     self.enabled = true;
                     for view in views {
                         self.attach(view)?;
                     }
-                } else if started.elapsed() > Duration::from_secs(12) {
+                } else if started.elapsed() > Duration::from_secs(30) {
                     self.compiling = None;
+                    if self.retry_basic(ctx) {
+                        return Ok(());
+                    }
                     return Err(
                         "WebKit timed out preparing content blocking. Toggle protection to retry."
                             .into(),
@@ -140,6 +188,22 @@ mod compiler {
                 }
             }
             Ok(())
+        }
+
+        // A system WebKit version may reject an unsupported pattern or
+        // exceed its list limit. Keep the local domain/path shield usable.
+        fn retry_basic(&mut self, ctx: &Context) -> bool {
+            if let Some(rules) = self.fallback.take() {
+                self.basic_only = true;
+                self.queued = Some(rules);
+                ctx.request_repaint();
+                return true;
+            }
+            false
+        }
+
+        pub(in crate::blocker) fn basic_only(&self) -> bool {
+            self.basic_only && self.enabled
         }
 
         pub(in crate::blocker) fn attach(&self, view: &WebView) -> Result<(), String> {
@@ -299,12 +363,21 @@ mod tests {
             },
             false,
         );
-        let json: serde_json::Value = serde_json::from_str(&rules_json(&rules)).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&rules_json(&rules, false)).unwrap();
         let list = json.as_array().unwrap();
         assert_eq!(
             list.len(),
-            crate::blocker::count() + 2 + crate::blocker::AD_PATHS.len()
+            crate::blocker::count()
+                + 2
+                + crate::blocker::AD_PATHS.len()
+                + crate::blocker::AD_FILES.len()
+                + 2 * crate::blocker::VIDEO_AD_PATHS.len()
         );
+        let extended: serde_json::Value = serde_json::from_str(&rules_json(&rules, true)).unwrap();
+        let all = extended.as_array().unwrap();
+        assert!(all.len() > list.len() + 50_000);
+        assert!(all.ends_with(list));
+        assert_eq!(rules_json(&Rules::default(), true), "[]");
         let last = list.last().unwrap();
         assert_eq!(last["action"]["type"], "ignore-previous-rules");
         assert_eq!(

@@ -1,6 +1,8 @@
-//! Offline native network policy and static cosmetic rules. No request log or remote list.
+//! Local native network, popup and page filtering. No request log or runtime list fetch.
+mod easylist;
 use egui::Context;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::Path;
 use url::Url;
@@ -14,6 +16,8 @@ use webkit::Engine;
 mod windows;
 #[cfg(windows)]
 use windows::Engine;
+#[cfg(windows)]
+pub(crate) use windows::early_filter;
 
 const BUILT_IN: &str = include_str!("blocker/domains.txt");
 
@@ -39,22 +43,109 @@ pub(super) const AD_PATHS: &[&str] = &[
     "/adview/",
     "/adframe/",
     "/adsystem/",
+    "/ads/",
+    "/advertscripts/",
+    "/adserverjs/",
+    "/adserverphp/",
+    "/adtech/",
+    "/admanager/",
+    "/adnetwork/",
+    "/adunit/",
+    "/adunits/",
+    "/adrotator/",
+    "/adscripts-v2/",
+    "/adchoices/",
+    "/adserviceapi/",
+    "/adsales/",
+    "/advertising/scripts/",
+    "/sponsorads/",
+    "/dfp/",
+    "/adstracking/",
+    "/adclicks/",
+    "/ad-delivery-api/",
+    "/adrequest/",
+    "/adloader/",
+    "/adserve/",
+    "/video-ads/",
+    "/videoads/",
+    "/preroll/",
+    "/pagead2/",
+    "/adproxy/",
+    "/adimages2/",
+    "/adsense/",
+    "/adscript/",
+    "/adsbygooglejs/",
+    "/adzerk/",
+    "/adroll/",
+    "/adengine/",
+    "/adtrack/",
+    "/advertisement/",
+    "/adsystemjs/",
+    "/ad-bidding/",
+    "/adserver-api/",
 ];
 
-pub fn cosmetic(view: &WebView, enabled: bool) {
-    // No page data, callbacks or mutation polling. CSS covers late-inserted slots.
-    let script = if enabled {
-        r#"(()=>{
-        if(!document.head||document.getElementById('browserust-ad-layout'))return;
-        const el=document.createElement('style');el.id='browserust-ad-layout';
-        el.textContent='ins.adsbygoogle,[data-ad-slot],[data-ad-client^="ca-pub-"],[id^="div-gpt-ad-"],[id^="google_ads_iframe_"],iframe[src*="doubleclick.net/"],.ad-slot,.ad-banner,.ad-container,.advertisement,.sponsored-ad,.ad-placement,.ad-leaderboard,.ad-unit,.dfp-ad,.taboola-ad,.OUTBRAIN,#ad-banner,#ad-container,ytd-ad-slot-renderer,ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,ytd-in-feed-ad-layout-renderer,.ytp-ad-overlay-container{display:none!important}';
-        document.head.appendChild(el);
-    })()"#
-    } else {
-        "document.querySelector('style#browserust-ad-layout')?.remove()"
+// Exact file names only. Do not match e.g. download.js, threads.js or
+// text in a redirect/search query. Keep this table shared with WebKit.
+const AD_FILES: &[&str] = &[
+    "ad.js",
+    "ads.js",
+    "ads.min.js",
+    "adsbygoogle.js",
+    "adserver.js",
+    "adloader.js",
+    "adservice.js",
+    "admanager.js",
+    "advertisement.js",
+    "advertising.js",
+    "show_ads.js",
+    "adframe.html",
+    "adframe.php",
+    "ads.xml",
+    "adtag.js",
+    "adsbygoogle.min.js",
+];
+
+// Only ad-specific endpoints. Ordinary player, manifest and video requests
+// share YouTube's first-party hosts and must remain available.
+const VIDEO_AD_PATHS: &[&str] = &[
+    "/api/stats/ads",
+    "/get_midroll_info",
+    "/youtubei/v1/player/ad_break",
+    "/youtubei/v1/feedback/ad_break",
+];
+pub fn cosmetic(view: &WebView, url: &str, enabled: bool, finished: bool) {
+    if !enabled {
+        let _ = view.evaluate_script("document.dispatchEvent(new Event('browserust-filter-stop'))");
+        return;
+    }
+    let Ok(parsed) = Url::parse(url) else { return };
+    let Some(host) = parsed.host_str() else {
+        return;
     };
-    let _ = view.evaluate_script(script);
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return;
+    }
+    // A redirect or another navigation may win the race with evaluation.
+    // Send no user preferences to the page, only its own host and selectors.
+    let host = serde_json::to_string(host).unwrap();
+    let script = include_str!("blocker/layout.js");
+    // Serialize the sheet into the final script. Avoid holding a second
+    // complete JSON string alongside the script for every navigation.
+    let css = finished.then(|| easylist::css(url));
+    let mut js =
+        Vec::with_capacity(script.len() + host.len() + 128 + css.as_deref().map_or(0, str::len));
+    js.extend_from_slice(b"if(location.hostname===");
+    js.extend_from_slice(host.as_bytes());
+    js.extend_from_slice(b"){(");
+    js.extend_from_slice(script.as_bytes());
+    js.extend_from_slice(b")(");
+    serde_json::to_writer(&mut js, &css).unwrap();
+    js.extend_from_slice(b")}");
+    let _ = view.evaluate_script(std::str::from_utf8(&js).unwrap());
 }
+
+#[cfg(test)]
 pub fn count() -> usize {
     BUILT_IN.lines().count()
 }
@@ -105,6 +196,26 @@ pub fn domain(input: &str) -> Option<String> {
 }
 
 impl Protection {
+    pub fn blocks_popup(&self, source: &str, target: &str) -> bool {
+        if !self.enabled_for(source) {
+            return false;
+        }
+        if easylist::matches(target, source, "popup", "GET") {
+            return true;
+        }
+        domain(target).is_some_and(|host| {
+            BUILT_IN
+                .lines()
+                .chain(self.custom.iter().map(String::as_str))
+                .any(|d| {
+                    host == d
+                        || host
+                            .strip_suffix(d)
+                            .is_some_and(|prefix| prefix.ends_with('.'))
+                })
+        })
+    }
+
     pub fn enabled_for(&self, url: &str) -> bool {
         !self.disabled
             && (self.exceptions.is_empty()
@@ -114,7 +225,8 @@ impl Protection {
 
 #[derive(Default)]
 struct Rules {
-    blocked: BTreeSet<String>,
+    // Borrow bundled hostnames directly from the executable.
+    blocked: BTreeSet<Cow<'static, str>>,
     exceptions: BTreeSet<String>,
 }
 
@@ -125,18 +237,40 @@ impl Rules {
         }
         let mut blocked: BTreeSet<_> = BUILT_IN
             .lines()
-            .map(String::from)
-            .chain(config.custom.iter().filter_map(|s| domain(s)))
+            .map(Cow::Borrowed)
+            .chain(
+                config
+                    .custom
+                    .iter()
+                    .filter_map(|s| domain(s))
+                    .map(Cow::Owned),
+            )
             .collect();
         if smoke {
-            // The test page uses 127.0.0.1. Its probe script uses a different
-            // hostname on the same local listener, with no external DNS.
-            blocked.insert("localhost".into());
+            // Cross-origin script on the same loopback listener.
+            blocked.insert(crate::smoke::PROBE_HOST.into());
         }
         Self {
             blocked,
             exceptions: config.exceptions.iter().filter_map(|s| domain(s)).collect(),
         }
+    }
+
+    #[cfg(any(windows, test))]
+    fn blocks_request(&self, uri: &str, top: &str, kind: &str, method: &str) -> bool {
+        let main = kind == "document";
+        let source = if main || !(top.starts_with("http://") || top.starts_with("https://")) {
+            uri
+        } else {
+            top
+        };
+        if self.blocked.is_empty()
+            || (!self.exceptions.is_empty()
+                && domain(source).is_some_and(|h| self.exceptions.contains(&h)))
+        {
+            return false;
+        }
+        self.matches(uri, !main) || easylist::matches(uri, source, kind, method)
     }
 
     #[cfg(any(windows, test))]
@@ -147,11 +281,21 @@ impl Rules {
         if !matches!(url.scheme(), "http" | "https") {
             return false;
         }
-        if subresource
-            && !self.blocked.is_empty()
-            && AD_PATHS.iter().any(|dir| url.path().contains(dir))
-        {
-            return true;
+        if subresource && !self.blocked.is_empty() {
+            let path = url.path().to_ascii_lowercase();
+            if AD_PATHS.iter().any(|dir| path.contains(dir))
+                || path
+                    .rsplit_once('/')
+                    .is_some_and(|(_, file)| AD_FILES.contains(&file))
+                || (url.host_str().is_some_and(|host| {
+                    let host = host.trim_end_matches('.');
+                    ["youtube.com", "youtube-nocookie.com"].iter().any(|base| {
+                        host == *base || host.strip_suffix(base).is_some_and(|s| s.ends_with('.'))
+                    })
+                }) && VIDEO_AD_PATHS.contains(&path.trim_end_matches('/')))
+            {
+                return true;
+            }
         }
         let Some(mut name) = url.host_str().map(|h| h.trim_end_matches('.')) else {
             return false;
@@ -190,6 +334,11 @@ impl Blocker {
 
     pub fn ready(&self) -> bool {
         self.engine.ready()
+    }
+
+    #[cfg(not(windows))]
+    pub fn basic_only(&self) -> bool {
+        self.engine.basic_only()
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -235,12 +384,117 @@ mod tests {
         }
     }
     #[test]
+    fn youtube_ads_do_not_disable_the_player() {
+        let rules = Rules::new(&Protection::default(), false);
+        for url in [
+            "https://ads.youtube.com/ad",
+            "https://www.youtube.com/api/stats/ads?video=abcd",
+            "https://www.youtube-nocookie.com/get_midroll_info",
+            "https://www.youtube.com/pagead/interaction/",
+            "https://www.youtube.com/api/stats/ads/foo",
+            "https://imasdk.googleapis.com/js/sdkloader/ima3.js",
+        ] {
+            assert!(rules.matches(url, true), "{url}");
+        }
+        for url in [
+            "https://www.youtube.com/youtubei/v1/player",
+            "https://i.ytimg.com/vi/abc/hqdefault.jpg",
+            "https://rr1.googlevideo.com/videoplayback?x=/ads/",
+            "https://www.youtube.com/watch?v=abc",
+            "https://notyoutube.com/get_midroll_info",
+        ] {
+            assert!(!rules.matches(url, true), "{url}");
+        }
+    }
+    #[test]
+    fn shield_applies_to_unknown_publishers_and_respects_controls() {
+        let source = "https://fresh-publisher.example.com/article";
+        let config = Protection::default();
+        let rules = Rules::new(&config, false);
+        for (resource, kind) in [
+            (
+                "https://fresh-publisher.example.com/bid/prebid.js",
+                "script",
+            ),
+            ("https://fresh-publisher.example.com/ADS/widget", "xhr"),
+            (
+                "https://fresh-publisher.example.com/adframe.html?ab",
+                "subdocument",
+            ),
+            (
+                "https://fresh-publisher.example.com/js/ADS.Min.js?v=1",
+                "script",
+            ),
+            ("https://dist.example.net/prebid-wrapper.js", "script"),
+        ] {
+            assert!(
+                rules.blocks_request(resource, source, kind, "GET"),
+                "{resource}"
+            );
+            assert!(!Rules::default().blocks_request(resource, source, kind, "GET"));
+        }
+        for (resource, kind) in [
+            (
+                "https://fresh-publisher.example.com/ads/how-it-works",
+                "document",
+            ),
+            (
+                "https://fresh-publisher.example.com/assets/threads.js",
+                "script",
+            ),
+            (
+                "https://fresh-publisher.example.com/api?q=advertising",
+                "xhr",
+            ),
+            (
+                "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+                "xhr",
+            ),
+            ("https://rr1.googlevideo.com/videoplayback?itag=22", "media"),
+            ("https://www.youtube.com/api/timedtext?v=123", "xhr"),
+        ] {
+            assert!(
+                !rules.blocks_request(resource, source, kind, "GET"),
+                "{resource}"
+            );
+        }
+        let popup = "https://example.net/ad.php?zone=1";
+        assert!(config.blocks_popup(source, popup));
+        assert!(config.blocks_popup(source, "https://ads.doubleclick.net/"));
+        assert!(!config.blocks_popup(source, "https://account.example.net/signin"));
+        let allowed = Protection {
+            exceptions: vec!["fresh-publisher.example.com".into()],
+            ..config
+        };
+        let rules = Rules::new(&allowed, false);
+        assert!(!allowed.blocks_popup(source, popup));
+        assert!(!rules.blocks_request(
+            "https://ads.doubleclick.net/",
+            source,
+            "subdocument",
+            "GET"
+        ));
+        assert!(!rules.blocks_request(
+            "https://fresh-publisher.example.com/prebid.js",
+            source,
+            "script",
+            "GET"
+        ));
+        assert!(rules.blocks_request(
+            "https://fresh-publisher.example.com/prebid.js",
+            "https://other.example.com/",
+            "script",
+            "GET"
+        ));
+    }
+
+    #[test]
     fn list_is_clean_and_blocks_only_host_boundaries() {
         let rules = Rules::new(&Protection::default(), false);
-        assert!(count() > 100);
+        assert!(count() > 3500);
         assert_eq!(rules.blocked.len(), count());
         for host in &rules.blocked {
-            assert_eq!(domain(host).as_ref(), Some(host));
+            assert_eq!(domain(host).as_deref(), Some(host.as_ref()));
             assert!(rules.domain_hit(&format!("https://{host}/")));
             assert!(rules.domain_hit(&format!("http://cdn.{host}.:8045/tag")));
             assert!(!rules.domain_hit(&format!("https://not-{host}/")));
@@ -251,7 +505,10 @@ mod tests {
         assert!(!rules.domain_hit("https://doubleclick.net:pass@news.example.com/"));
         assert!(!rules.domain_hit("https://www.google.com/search?q=ad"));
         assert!(!rules.domain_hit("http://localhost:9000/"));
-        assert!(Rules::new(&Protection::default(), true).domain_hit("http://localhost:9000/"));
+        assert!(
+            Rules::new(&Protection::default(), true)
+                .domain_hit(&format!("http://{}:9000/", crate::smoke::PROBE_HOST))
+        );
     }
 
     #[test]

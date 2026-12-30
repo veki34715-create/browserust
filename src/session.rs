@@ -2,6 +2,67 @@
 //! and private tabs never enter the recovery record.
 use super::*;
 
+const FRESH: &str = "start-fresh";
+
+pub fn fresh_on_launch(root: &std::path::Path) -> std::io::Result<bool> {
+    root.join(FRESH).try_exists()
+}
+
+fn set_fresh(root: &std::path::Path, value: bool) -> std::io::Result<()> {
+    let path = root.join(FRESH);
+    if value {
+        std::fs::File::create_new(path).map(|_| ())
+    } else {
+        std::fs::remove_file(path)
+    }
+}
+
+impl Browser {
+    pub fn sign_in_settings(&mut self, ui: &mut Ui) {
+        panels::section(ui, "When Browserust opens");
+        let mut next = self.next_fresh;
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut next, false, "Keep sign-ins");
+            ui.selectable_value(&mut next, true, "Start fresh");
+        });
+        if next != self.next_fresh {
+            if set_fresh(&self.session_root, next).is_ok() {
+                self.next_fresh = next;
+                self.flash("Startup preference saved");
+            } else {
+                self.flash("Could not save startup preference");
+            }
+        }
+        panels::hint(
+            ui,
+            if self.next_fresh {
+                "Each launch uses a blank temporary profile. Logins, tabs, extensions, bookmarks and changes in it are discarded on exit. Downloads stay on disk. Your regular profile stays untouched."
+            } else {
+                "Reuse your regular profile and site cookies. Websites can still expire your login. This takes effect on the next launch."
+            },
+        );
+        if self.fresh {
+            ui.label(RichText::new("This window uses a temporary profile.").strong());
+        }
+    }
+}
+
+#[test]
+fn fresh_windows_leave_the_previous_profile_alone() {
+    let saved = tempfile::tempdir().unwrap();
+    let root = saved.path();
+    std::fs::write(root.join("profile.json"), b"original").unwrap();
+    assert!(!fresh_on_launch(root).unwrap());
+    set_fresh(root, true).unwrap();
+    assert!(fresh_on_launch(root).unwrap());
+    set_fresh(root, false).unwrap();
+    assert!(!fresh_on_launch(root).unwrap());
+    assert_eq!(
+        std::fs::read(root.join("profile.json")).unwrap(),
+        b"original"
+    );
+}
+
 #[derive(Default)]
 pub struct Exit {
     pub asking: bool,
@@ -67,7 +128,11 @@ impl Browser {
         let mut keep = false;
         let mut discard = false;
         let mut cancel = c.input(|i| i.key_pressed(Key::Escape));
-        let n = self.restorable().count();
+        let n = if self.fresh {
+            0
+        } else {
+            self.restorable().count()
+        };
         CentralPanel::default()
             .frame(Frame::new().fill(t.top))
             .show(c, |ui| {
@@ -105,7 +170,9 @@ impl Browser {
                 };
                 ui.label(RichText::new(heading).font(bold(21.)).color(t.fg));
                 ui.add_space(4.);
-                let message = if n == 0 && !self.data.previous.is_empty() {
+                let message = if self.fresh {
+                    "This temporary session will close. Its tabs and sign-ins will not carry over."
+                } else if n == 0 && !self.data.previous.is_empty() {
                     "Your previous session will still be available."
                 } else if n == 0 {
                     "There are no regular pages to save."
@@ -141,7 +208,13 @@ impl Browser {
                 }
                 panels::hint(
                     ui,
-                    "Pinned pages stay pinned. Private tabs and form contents are never saved.",
+                    if self.fresh {
+                        "Downloaded files stay in Downloads."
+                    } else if self.tabs.iter().any(|t| t.transfers > 0) {
+                        "There are active downloads. Quitting may interrupt them."
+                    } else {
+                        "Pinned pages stay pinned. Private tabs and form contents are never saved."
+                    },
                 );
                 if self.exit.error {
                     ui.colored_label(

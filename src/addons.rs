@@ -94,6 +94,7 @@ struct Package {
 }
 #[derive(Default)]
 pub struct Manager {
+    pub manage: bool,
     pending: Option<Package>,
     transfer: Option<Receiver<Checked<Vec<u8>>>>,
     source: String,
@@ -108,10 +109,13 @@ type Checked<T> = Result<T, &'static str>;
 
 fn catalog_url(slug: &str) -> String {
     format!(
-        "https://raw.githubusercontent.com/veki34715-create/browserust/v2.1.0/extensions/{slug}.zip"
+        "https://raw.githubusercontent.com/veki34715-create/browserust/v2.2.0/extensions/{slug}.zip"
     )
 }
 fn download(raw: &str, expected: Option<&str>) -> Checked<Vec<u8>> {
+    download_limit(raw, expected, MAX)
+}
+pub(crate) fn download_limit(raw: &str, expected: Option<&str>, limit: usize) -> Checked<Vec<u8>> {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     if !allowed(raw)
         || !raw.starts_with("https://")
@@ -123,7 +127,7 @@ fn download(raw: &str, expected: Option<&str>) -> Checked<Vec<u8>> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
         .max_redirects(4)
-        .timeout_global(Some(Duration::from_secs(22)))
+        .timeout_global(Some(Duration::from_secs(if limit > MAX { 75 } else { 30 })))
         .tls_config(
             TlsConfig::builder()
                 .provider(TlsProvider::NativeTls)
@@ -132,19 +136,29 @@ fn download(raw: &str, expected: Option<&str>) -> Checked<Vec<u8>> {
         )
         .build()
         .into();
-    let mut res = agent
-        .get(raw)
-        .call()
-        .map_err(|_| "Download failed. Check the URL and try again.")?;
+    let mut res = agent.get(raw).call().map_err(|error| match error {
+        ureq::Error::StatusCode(403 | 401) => {
+            "This download requires access. Choose a public publisher package."
+        }
+        ureq::Error::StatusCode(404) => "Package not found. Check the listing or publisher URL.",
+        ureq::Error::StatusCode(429) => "Too many requests. Wait a few minutes before retrying.",
+        ureq::Error::Timeout(_) => "The download timed out. Check your connection and retry.",
+        _ => "Download failed. Check the URL and try again.",
+    })?;
+    if res.status() == 204 {
+        return Err(
+            "No compatible package for this browser. Check WebView2 updates or use a publisher ZIP.",
+        );
+    }
     if res.status() != 200 {
         return Err("The server did not return an extension file.");
     }
     let bytes = res
         .body_mut()
         .with_config()
-        .limit(MAX as u64)
+        .limit(limit as u64)
         .read_to_vec()
-        .map_err(|_| "Download interrupted or larger than 1 MiB.")?;
+        .map_err(|_| "Download interrupted or exceeds the size limit.")?;
     if expected.is_some_and(|s| id(&bytes) != s) {
         return Err("The download differs from the published package. Installation stopped.");
     }
@@ -154,7 +168,11 @@ pub fn archive(name: &str) -> bool {
     Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("xpi"))
+        .is_some_and(|e| {
+            e.eq_ignore_ascii_case("zip")
+                || e.eq_ignore_ascii_case("xpi")
+                || (cfg!(windows) && e.eq_ignore_ascii_case("crx"))
+        })
 }
 fn id(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -350,7 +368,16 @@ fn parse(bytes: Vec<u8>) -> Checked<Package> {
 impl Manager {
     #[cfg(feature = "screenshots")]
     pub fn sample(&mut self) {
+        self.manage = true;
         self.review(Ok(CATALOG[0].2.to_vec()));
+    }
+    #[cfg(feature = "screenshots")]
+    pub fn samples() -> Vec<Item> {
+        CATALOG
+            .iter()
+            .take(2)
+            .map(|(_, _, bytes)| parse(bytes.to_vec()).unwrap().info)
+            .collect()
     }
     pub fn load(root: &Path, data: &Profile, smoke: bool) -> Self {
         let mut manager = Self::default();
@@ -416,13 +443,26 @@ impl Manager {
 }
 
 impl Browser {
-    pub fn review_file(&mut self, path: &Path) {
+    pub fn review_file(&mut self, _ctx: &Context, path: &Path) {
+        #[cfg(windows)]
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("crx"))
+            || (path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+                && read(path).and_then(parse).is_err())
+        {
+            self.review_chrome(_ctx, String::new(), Some(path.to_owned()));
+            return;
+        }
         self.addons.transfer = None;
         self.addons.source = "Local file".into();
         self.addons.review(read(path));
         if self.panel != Panel::Extensions {
             self.panel(Panel::Extensions)
         }
+        self.addons.manage = true;
     }
     fn install_addon(&mut self) -> Checked<()> {
         if self.data.installed.len() >= 16 {
@@ -450,6 +490,7 @@ impl Browser {
             .map_err(|_| err)?;
         self.data.installed.push(p.info.clone());
         self.refresh_addons();
+        self.save_profile();
         Ok(())
     }
     fn refresh_addons(&mut self) {
@@ -460,24 +501,90 @@ impl Browser {
             Some("Updated for new tabs. Reopen older tabs to apply changes.".into());
         self.dirty = true;
     }
+    pub fn extension_tabs(&mut self, ui: &mut Ui) {
+        let t = self.theme();
+        let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.), Sense::hover());
+        ui.painter().rect_filled(bar, 10., t.field);
+        let width = bar.width() / 2.;
+        for (manage, label) in [(false, "Installed extensions"), (true, "Manage extensions")] {
+            let at = bar.left_center() + vec2(width * if manage { 1.5 } else { 0.5 }, 0.);
+            let area = center(at, width - 5., 32.);
+            let hit = ui
+                .interact(
+                    area,
+                    ui.id().with(("extension-tab", manage)),
+                    Sense::click(),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if hit.clicked() {
+                self.addons.manage = manage;
+            }
+            let selected = self.addons.manage == manage;
+            hit.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, selected, label));
+            if selected || hit.hovered() || hit.has_focus() {
+                ui.painter()
+                    .rect_filled(area, 8., if selected { t.accent } else { t.hover });
+            }
+            text(
+                ui.painter(),
+                at,
+                label,
+                bold(13.),
+                if selected { ink_on(t.accent) } else { t.fg },
+            );
+        }
+        ui.add_space(6.);
+    }
+
+    pub fn addon_tick(&mut self) {
+        let Some(rx) = &self.addons.transfer else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            r => r.unwrap_or(Err("Download unavailable.")),
+        };
+        self.addons.transfer = None;
+        self.addons.review(result);
+        if let Some(p) = self.addons.pending.as_ref() {
+            let file = format!("{}.zip", p.info.name.replace(['/', '\\'], "_"));
+            if let Some(path) = self
+                .download_folder
+                .as_ref()
+                .and_then(|d| downloads::save(d, &file, &p.bytes).ok())
+            {
+                self.remember_download(path.display().to_string());
+                self.addons.message =
+                    Some("Saved to Downloads. Review access before installing.".into());
+            } else {
+                self.addons.message =
+                    Some("Could not save a copy to Downloads. You can still install it.".into());
+            }
+        }
+        if self.panel != Panel::Extensions {
+            self.flash("Check Manage extensions for your download");
+        }
+    }
+
     pub fn extensions_panel(&mut self, ui: &mut Ui) {
         let t = self.theme();
-        if let Some(rx) = &self.addons.transfer {
-            match rx.try_recv() {
-                Err(TryRecvError::Empty) => {
-                    section(ui, "Downloading extension…");
-                    hint(ui, &self.addons.source);
-                    if ui.button("Cancel").clicked() {
-                        self.addons.transfer = None;
-                    }
-                    return;
-                }
-                ready => {
-                    self.addons.transfer = None;
-                    self.addons
-                        .review(ready.unwrap_or(Err("Download unavailable.")));
-                }
+        if self.fresh {
+            hint(
+                ui,
+                "Start fresh is on. Extensions installed here last only for this session. Choose Keep sign-ins and restart to use your regular profile.",
+            );
+        }
+        if !self.addons.manage {
+            self.installed_panel(ui);
+            return;
+        }
+        if self.addons.transfer.is_some() {
+            section(ui, "Downloading extension…");
+            hint(ui, &self.addons.source);
+            if ui.button("Cancel").clicked() {
+                self.addons.transfer = None;
             }
+            return;
         }
         if let Some(message) = &self.addons.message {
             hint(ui, message)
@@ -508,47 +615,22 @@ impl Browser {
             }
             return;
         }
-        if self.data.disable_scripts {
-            hint(
-                ui,
-                "Enable JavaScript under Privacy to run these extensions.",
-            )
+        #[cfg(windows)]
+        if self.chrome_panel(ui) {
+            return;
         }
-        if !self.addons.unavailable.is_empty() {
-            hint(
-                ui,
-                "Some packages are missing or changed. Remove and reinstall them.",
-            )
-        }
-        let outdated = self
-            .tabs
-            .iter()
-            .filter(|t| !t.private && t.view.is_some() && t.revision != self.addons.revision)
-            .count();
-        if outdated > 0 {
-            hint(
-                ui,
-                &format!(
-                    "{outdated} older tabs keep their original scripts until closed. Reopening loses unsaved work."
-                ),
-            );
-            if self.row(ui, "refresh-ccw", "Reopen affected tabs", "") {
-                for tab in &mut self.tabs {
-                    if !tab.private && tab.revision != self.addons.revision {
-                        tab.sleep();
-                    }
-                }
-                self.panel(Panel::Web);
-                return;
-            }
-        }
+        section(ui, "Portable extensions");
         if self.row(ui, "link", "Install from link…", "HTTPS") {
             self.addons.show_link = !self.addons.show_link;
         }
         if self.addons.show_link {
             let h = ui.add(
                 TextEdit::singleline(&mut self.addons.link)
-                    .hint_text("Direct ZIP or XPI link")
+                    .hint_text(if cfg!(windows) {
+                        "Portable ZIP or XPI link"
+                    } else {
+                        "Direct ZIP or XPI link"
+                    })
                     .char_limit(4096)
                     .desired_width(f32::INFINITY),
             );
@@ -556,44 +638,46 @@ impl Browser {
                 || (h.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
             {
                 let url = self.addons.link.trim().to_owned();
+                #[cfg(windows)]
+                if chrome::store_id(&url).is_some()
+                    || url
+                        .split('?')
+                        .next()
+                        .is_some_and(|s| s.to_ascii_lowercase().ends_with(".crx"))
+                {
+                    self.addons.link.clear();
+                    self.addons.show_link = false;
+                    self.review_chrome(ui.ctx(), url, None);
+                    return;
+                }
                 self.addons.fetch(ui.ctx(), url, None);
                 self.addons.link.clear();
                 self.addons.show_link = false;
                 return;
             }
         }
-        if self.row(ui, "folder-open", "Install from file…", "ZIP / XPI")
-            && let Some(file) = rfd::FileDialog::new()
-                .add_filter("Content extension", &["zip", "xpi"])
-                .pick_file()
+        if self.row(
+            ui,
+            "folder-open",
+            "Install from file…",
+            if cfg!(windows) {
+                "ZIP / CRX / XPI"
+            } else {
+                "ZIP / XPI"
+            },
+        ) && let Some(file) = rfd::FileDialog::new()
+            .add_filter(
+                "Extension",
+                if cfg!(windows) {
+                    &["zip", "xpi", "crx"][..]
+                } else {
+                    &["zip", "xpi"][..]
+                },
+            )
+            .pick_file()
         {
-            self.review_file(&file);
+            self.review_file(ui.ctx(), &file);
             return;
-        }
-        if !self.data.installed.is_empty() {
-            section(ui, "Installed");
-            for i in 0..self.data.installed.len() {
-                let item = &mut self.data.installed[i];
-                let changed = toggle(ui, t, &item.name, &mut item.enabled);
-                let access = item.access.clone();
-                let version = item.version.clone();
-                if changed {
-                    self.refresh_addons();
-                    return;
-                }
-                hint(ui, &access);
-                if self.row(ui, "trash-2", "Remove extension", &version) {
-                    let item = self.data.installed.remove(i);
-                    if item.id.len() == 64 && item.id.chars().all(|c| c.is_ascii_hexdigit()) {
-                        let _ = std::fs::remove_file(
-                            self.root.join("Addons").join(format!("{}.zip", item.id)),
-                        );
-                    }
-                    self.refresh_addons();
-                    return;
-                }
-                ui.separator();
-            }
         }
         section(ui, "Get extensions");
         hint(
@@ -684,18 +768,17 @@ impl Browser {
                     t.dim,
                 )
                 .clicked()
-                && let Some(file) = rfd::FileDialog::new()
-                    .set_file_name(format!("{name}.zip"))
-                    .save_file()
             {
-                self.addons.message = Some(
-                    if std::fs::write(file, bytes).is_ok() {
-                        "Extension saved."
-                    } else {
-                        "Could not save extension."
-                    }
-                    .into(),
-                );
+                if let Some(path) = self
+                    .download_folder
+                    .as_ref()
+                    .and_then(|d| downloads::save(d, &format!("{name}.zip"), bytes).ok())
+                {
+                    self.remember_download(path.display().to_string());
+                    self.addons.message = Some("ZIP saved to Downloads.".into());
+                } else {
+                    self.addons.message = Some("Could not save the ZIP to Downloads.".into());
+                }
             }
         }
         if self.row(
@@ -711,10 +794,102 @@ impl Browser {
         }
         hint(
             ui,
-            "Supports Manifest V3 content scripts and styles. Browser APIs, background workers and store installers are unsupported.",
+            "Portable packages support Manifest V3 content scripts and styles. Store installers and background services are unavailable in portable mode.",
         );
         #[cfg(windows)]
         self.unpacked_extensions(ui);
+    }
+    fn installed_panel(&mut self, ui: &mut Ui) {
+        let t = self.theme();
+        if let Some(message) = &self.addons.message {
+            hint(ui, message);
+        }
+        if (self.addons.pending.is_some() || self.addons.transfer.is_some())
+            && self.row(ui, "download", "View extension download", "Manage")
+        {
+            self.addons.manage = true;
+        }
+        #[cfg(windows)]
+        let chrome = self.installed_chrome(ui);
+        #[cfg(not(windows))]
+        let chrome = false;
+        if self.data.installed.is_empty() && !chrome {
+            ui.add_space(18.);
+            ui.vertical_centered(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(54., 54.), Sense::hover());
+                ui.painter().circle_filled(r.center(), 26., t.field);
+                self.art.icon(ui.painter(), "puzzle", r.center(), 25., t.fg);
+                section(ui, "No extensions installed");
+                hint(ui, "Add an extension to see it here.");
+                ui.add_space(9.);
+                if primary(ui, "Manage extensions", t.accent) {
+                    self.addons.manage = true;
+                }
+            });
+        }
+        if self.data.disable_scripts && !self.data.installed.is_empty() {
+            hint(
+                ui,
+                "Enable JavaScript under Privacy to run portable extensions.",
+            )
+        }
+        if !self.addons.unavailable.is_empty() {
+            hint(
+                ui,
+                "Some packages are missing or changed. Remove and reinstall them.",
+            )
+        }
+        let outdated = self
+            .tabs
+            .iter()
+            .filter(|t| !t.private && t.view.is_some() && t.revision != self.addons.revision)
+            .count();
+        if outdated > 0 {
+            hint(
+                ui,
+                &format!(
+                    "{outdated} older tabs keep their original scripts until closed. Reopening loses unsaved work."
+                ),
+            );
+            if self.row(ui, "refresh-ccw", "Reopen affected tabs", "") {
+                for tab in &mut self.tabs {
+                    if !tab.private && tab.transfers == 0 && tab.revision != self.addons.revision {
+                        tab.sleep();
+                    }
+                }
+                self.panel(Panel::Web);
+                return;
+            }
+        }
+        if !self.data.installed.is_empty() {
+            section(ui, "Portable extensions");
+            for i in 0..self.data.installed.len() {
+                let item = &mut self.data.installed[i];
+                let changed = ui
+                    .push_id(("portable", i), |ui| {
+                        toggle(ui, t, &item.name, &mut item.enabled)
+                    })
+                    .inner;
+                let access = item.access.clone();
+                let version = item.version.clone();
+                if changed {
+                    self.refresh_addons();
+                    return;
+                }
+                hint(ui, &access);
+                if self.row(ui, "trash-2", "Remove extension", &version) {
+                    let item = self.data.installed.remove(i);
+                    if item.id.len() == 64 && item.id.chars().all(|c| c.is_ascii_hexdigit()) {
+                        let _ = std::fs::remove_file(
+                            self.root.join("Addons").join(format!("{}.zip", item.id)),
+                        );
+                    }
+                    self.refresh_addons();
+                    return;
+                }
+                ui.separator();
+            }
+        }
     }
 }
 
@@ -770,6 +945,35 @@ mod tests {
         for (name, _, bytes) in CATALOG {
             assert_eq!(parse(bytes.to_vec()).unwrap().info.name, name);
         }
+    }
+    #[test]
+    fn download_finishes_with_panel_closed_and_survives_restart_without_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let launch = || Browser::new(&Context::default(), dir.path().to_owned(), false);
+        let mut b = launch();
+        let folder = dir.path().join("Downloads");
+        b.download_folder = Some(folder.clone());
+        let (tx, rx) = channel();
+        b.addons.transfer = Some(rx);
+        tx.send(Ok(CATALOG[0].2.to_vec())).unwrap();
+        b.addon_tick();
+        assert_eq!(b.panel, Panel::Web);
+        let path = Path::new(&b.downloads[0]);
+        assert_eq!(path.parent(), Some(folder.as_path()));
+        assert_eq!(std::fs::read(path).unwrap(), CATALOG[0].2);
+        std::fs::remove_file(path).unwrap();
+        b.install_addon().unwrap();
+        drop(b);
+        let mut b = launch();
+        assert_eq!(b.data.installed.len(), 1);
+        assert_eq!(b.addons.scripts.len(), 1);
+        b.data.installed[0].enabled = false;
+        b.refresh_addons();
+        b.save_profile();
+        drop(b);
+        let b = launch();
+        assert!(!b.data.installed[0].enabled);
+        assert!(b.addons.scripts.is_empty());
     }
     #[test]
     fn disabled_or_modified_packages_do_not_load() {

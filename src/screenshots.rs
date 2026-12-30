@@ -18,6 +18,7 @@ const VIEWS: &[(&str, f32, f32)] = &[
     ("split", 1360., 790.),
     ("privacy", 1160., 735.),
     ("extensions", 1300., 830.),
+    ("manage", 1300., 830.),
     ("review", 1300., 830.),
     ("restore", 1280., 820.),
     ("personal", 1360., 850.),
@@ -134,8 +135,14 @@ impl Browser {
                 self.panel(Panel::Groups);
             }
             "privacy" => self.panel(Panel::Privacy),
-            "extensions" | "review" => {
+            "extensions" | "manage" | "review" => {
                 self.panel(Panel::Extensions);
+                #[cfg(windows)]
+                self.chrome.preview();
+                if key == "extensions" {
+                    self.data.installed = addons::Manager::samples();
+                }
+                self.addons.manage = key == "manage";
                 if key == "review" {
                     self.addons.sample();
                 }
@@ -350,5 +357,78 @@ impl Browser {
         self.capture.started = None;
         self.capture.step += 1;
         c.request_repaint()
+    }
+}
+
+pub fn video() -> bool {
+    std::env::args()
+        .take_while(|a| a != "--")
+        .any(|a| a == "--video-check")
+}
+
+// Only in test builds with a disposable profile. Use the actual video element
+// to distinguish playback from a consent screen, a network error or a stall.
+impl Browser {
+    pub fn video_step(&mut self, ctx: &Context) {
+        let elapsed = self
+            .capture
+            .started
+            .get_or_insert_with(Instant::now)
+            .elapsed();
+        let due = Duration::from_secs(2 + self.capture.step as u64 * 4);
+        if elapsed < due {
+            ctx.request_repaint_after(due - elapsed);
+            return;
+        }
+        let extended = std::env::args()
+            .take_while(|a| a != "--")
+            .any(|a| a == "--extended");
+        if self.capture.step >= if extended { 31 } else { 14 } {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        if self.capture.step == 0 {
+            self.data.standard_page_memory = std::env::args()
+                .take_while(|a| a != "--")
+                .any(|a| a == "--standard-memory");
+        }
+        let tab = &mut self.tabs[self.active];
+        tab.muted = true;
+        if let Some(view) = &tab.view {
+            platform::mute(view, true);
+            let seconds = elapsed.as_secs();
+            let _ = view.evaluate_script_with_callback(r#"(() => {
+                // The disposable test profile has no consent cookie. Decline
+                // optional cookies only on the test site's consent prompt.
+                const consent = location.hostname === 'www.youtube.com' &&
+                    document.querySelector('ytd-consent-bump-v2-lightbox, ytd-consent-bump-lightbox, ytd-consent-bump-renderer, tp-yt-paper-dialog [role=dialog], ytd-popup-container tp-yt-paper-dialog[aria-modal=true]');
+                const reject = consent && Array.from(consent.querySelectorAll('button')).find(b =>
+                    /^(Reject all|Odbij sve|Odbaci sve)$/i.test((b.textContent || b.ariaLabel || '').trim()));
+                if (reject && reject.getClientRects().length && !reject.dataset.benchmarkClicked) {
+                    reject.dataset.benchmarkClicked = '1';
+                    reject.click();
+                }
+                const v = document.querySelector('video');
+                if(v) {
+                   v.muted = true;
+                   v.loop = true;
+                   if (v.paused && v.readyState > 0) v.play().catch(() => {});
+                }
+                const q = v?.getVideoPlaybackQuality();
+                const m = performance.memory;
+                return {width:v?.videoWidth, height:v?.videoHeight, time:v?.currentTime,
+                    visible:document.visibilityState, rate:v?.playbackRate,
+                    frames:q?.totalVideoFrames, dropped:q?.droppedVideoFrames,
+                    buffered:v?.buffered.length ? v.buffered.end(v.buffered.length-1) : 0,
+                    heap:m && Math.round(m.usedJSHeapSize/1048576), nodes:document.getElementsByTagName('*').length,
+                    status:window.ytInitialPlayerResponse?.playabilityStatus?.status, paused:v?.paused};
+            })()"#, move |r| {
+                let video = serde_json::from_str::<serde_json::Value>(&r).unwrap_or_default();
+                println!(r#"{{"second":{seconds},"video":{video}}}"#);
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            });
+        }
+        self.capture.step += 1;
+        ctx.request_repaint_after(Duration::from_secs(4));
     }
 }

@@ -1,0 +1,3 @@
+# AWS-LC supplies these Windows objects for build hosts without NASM.
+[env]
+AWS_LC_SYS_PREBUILT_NASM = "1"

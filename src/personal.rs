@@ -20,6 +20,15 @@ pub struct LayoutOptions {
     zoom: u8,
     pub hide_home: bool,
     hidden: [bool; 7],
+    order: Vec<usize>,
+    pub offset: i8,
+    pub field_width: i16,
+    pub field_corners: i8,
+    pub field_opacity: i8,
+    pub address_corners: i8,
+    pub hide_scene: bool,
+    pub compact: bool,
+    pub plain_tiles: bool,
 }
 const TOOLS: [(Panel, &str); 7] = [
     (Panel::Bookmarks, "Bookmarks"),
@@ -31,6 +40,19 @@ const TOOLS: [(Panel, &str); 7] = [
     (Panel::Settings, "Settings"),
 ];
 impl LayoutOptions {
+    pub fn order(&self) -> [usize; 7] {
+        let mut order = [0, 1, 2, 3, 4, 5, 6];
+        if self.order.len() == TOOLS.len() && order.iter().all(|i| self.order.contains(i)) {
+            order.copy_from_slice(&self.order);
+        }
+        order
+    }
+    pub fn search_radius(&self) -> u8 {
+        (16 + self.field_corners.clamp(-16, 14)) as u8
+    }
+    pub fn toolbar_radius(&self) -> f32 {
+        10. + self.address_corners.clamp(-10, 6) as f32
+    }
     pub fn hidden(&self, panel: Panel) -> bool {
         TOOLS
             .iter()
@@ -211,6 +233,43 @@ impl Browser {
                     .show_value(false),
             )
             .changed();
+        changed |= toggle(ui, t, "Icons without tiles", &mut layout.plain_tiles);
+        changed |= toggle(
+            ui,
+            t,
+            "Hide wallpaper name and arrows",
+            &mut layout.hide_scene,
+        );
+        changed |= ui
+            .add(
+                Slider::new(&mut layout.offset, -100..=100)
+                    .text("Vertical position")
+                    .show_value(false),
+            )
+            .changed();
+        ui.separator();
+        section(ui, "Search field");
+        changed |= ui
+            .add(
+                Slider::new(&mut layout.field_width, -200..=180)
+                    .text("Width")
+                    .show_value(false),
+            )
+            .changed();
+        changed |= ui
+            .add(
+                Slider::new(&mut layout.field_corners, -16..=14)
+                    .text("Roundness")
+                    .show_value(false),
+            )
+            .changed();
+        changed |= ui
+            .add(
+                Slider::new(&mut layout.field_opacity, -58..=14)
+                    .text("Opacity")
+                    .show_value(false),
+            )
+            .changed();
         hint(ui, "Right-click a shortcut to give it your own picture.");
         ui.separator();
         section(ui, "Wallpaper framing");
@@ -236,13 +295,60 @@ impl Browser {
             )
             .changed();
         ui.separator();
-        section(ui, "Toolbar buttons");
+        section(ui, "Toolbar");
+        changed |= toggle(ui, t, "Tighter button spacing", &mut layout.compact);
+        changed |= ui
+            .add(
+                Slider::new(&mut layout.address_corners, -10..=6)
+                    .text("Address roundness")
+                    .show_value(false),
+            )
+            .changed();
         let mut home = !layout.hide_home;
         changed |= toggle(ui, t, "Home", &mut home);
         layout.hide_home = !home;
-        for (i, (_, name)) in TOOLS.into_iter().enumerate() {
+        hint(
+            ui,
+            "Buttons are listed from the menu toward the address bar. Use the arrows to change their order.",
+        );
+        let order = layout.order();
+        for (position, i) in order.into_iter().enumerate() {
+            let (_, name) = TOOLS[i];
             let mut shown = !layout.hidden[i] && (i < 4 || self.data.show_more_tools);
-            if toggle(ui, t, name, &mut shown) {
+            let edited = ui
+                .push_id(i, |ui| {
+                    ui.horizontal(|ui| {
+                        for (arrow, target, tip) in [
+                            ("↑", position.checked_sub(1), "Toward the menu"),
+                            (
+                                "↓",
+                                (position + 1 < order.len()).then_some(position + 1),
+                                "Toward the address bar",
+                            ),
+                        ] {
+                            if ui
+                                .add_enabled(target.is_some(), Button::new(arrow))
+                                .on_hover_text(tip)
+                                .clicked()
+                                && let Some(target) = target
+                            {
+                                layout.order = order.to_vec();
+                                layout.order.swap(position, target);
+                                changed = true;
+                            }
+                        }
+                        let width = ui.available_width();
+                        ui.allocate_ui_with_layout(
+                            vec2(width, 32.),
+                            Layout::top_down(Align::Min),
+                            |ui| toggle(ui, t, name, &mut shown),
+                        )
+                        .inner
+                    })
+                    .inner
+                })
+                .inner;
+            if edited {
                 if i >= 4 && !self.data.show_more_tools {
                     layout.hidden[4..].fill(true);
                     self.data.show_more_tools = true;
@@ -266,6 +372,22 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn order_and_dimensions_are_bounded() {
+        let mut l = LayoutOptions {
+            order: vec![0, 0, 2, 4, 5, 8, 7],
+            field_corners: 100,
+            address_corners: -127,
+            ..Default::default()
+        };
+        assert_eq!(l.order(), [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(l.toolbar_radius(), 0.);
+        assert_eq!(l.search_radius(), 30);
+        l.order = vec![2, 6, 3, 4, 5, 1, 0];
+        let saved: LayoutOptions =
+            serde_json::from_slice(&serde_json::to_vec(&l).unwrap()).unwrap();
+        assert_eq!(saved.order(), [2, 6, 3, 4, 5, 1, 0]);
+    }
     #[test]
     fn framing_stays_in_bounds() {
         let uv = scenes::cover(vec2(1900., 1060.), vec2(850., 720.));

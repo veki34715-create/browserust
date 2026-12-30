@@ -24,13 +24,10 @@ impl Source {
             Self::Scene(i, compact) => {
                 let bytes = SCENES[i].full;
                 let image = if compact {
-                    let img = bounded_image(bytes)
-                        .map_err(|_| "Could not load scene")?
-                        .thumbnail(1320, 744)
-                        .into_rgba8();
-                    ColorImage::from_rgba_unmultiplied(
-                        [img.width() as usize, img.height() as usize],
-                        img.as_raw(),
+                    pixels(
+                        bounded_image(bytes)
+                            .map_err(|_| "Could not load scene")?
+                            .thumbnail(1320, 744),
                     )
                 } else {
                     decode_image(bytes).map_err(|_| "Could not load scene")?

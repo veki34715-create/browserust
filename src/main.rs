@@ -1,8 +1,13 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod actions;
 mod addons;
+#[cfg(windows)]
+const WEB_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI --disable-breakpad --disable-sync --no-first-run --disable-domain-reliability --disable-component-extensions-with-background-pages";
 mod art;
 mod blocker;
+#[cfg(windows)]
+mod chrome;
+mod downloads;
 mod groups;
 mod home;
 #[cfg(test)]
@@ -56,7 +61,10 @@ struct Tab {
     url: String,
     title: String,
     private: bool,
+    transfers: usize,
     view: Option<WebView>,
+    #[cfg(windows)]
+    early_filter: Option<String>,
     visible: bool,
     busy: bool,
     can_back: bool,
@@ -92,7 +100,10 @@ enum Event {
     Title(String),
     Page(String, bool),
     Popup(String),
-    Download(String),
+    #[cfg(windows)]
+    ExtensionPage(String),
+    DownloadStarted,
+    Download(String, bool),
     Location,
     #[cfg(not(target_os = "macos"))]
     Focused,
@@ -157,6 +168,8 @@ struct Browser {
     art: Art,
     root: PathBuf,
     ext: bool,
+    #[cfg(windows)]
+    chrome: chrome::Manager,
     scratch: String,
     name: String,
     index: Option<usize>,
@@ -196,6 +209,10 @@ struct Browser {
     #[cfg(target_os = "linux")]
     gtk_idle: u8,
     notice: String,
+    download_folder: Option<PathBuf>,
+    session_root: PathBuf,
+    fresh: bool,
+    next_fresh: bool,
     downloads: Vec<String>,
     unread_download: bool,
     logo: TextureHandle,
@@ -221,7 +238,11 @@ impl Browser {
                 ),
             };
         data.normalize();
-        let ext = cfg!(windows) && data.extensions;
+        #[cfg(windows)]
+        if smoke && std::env::var_os("BROWSERUST_TEST_UBOL").is_some() {
+            data.extensions = true;
+        }
+        let ext = cfg!(windows) && !data.disable_chrome && (!smoke || data.extensions);
         platform::fonts(ctx);
         let art = Art::new(ctx);
         let (tx, rx) = channel();
@@ -232,7 +253,16 @@ impl Browser {
             Default::default(),
         );
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        let download_folder = if smoke {
+            Some(root.join("Downloads"))
+        } else {
+            downloads::folder()
+        };
         let mut b = Self {
+            download_folder,
+            session_root: root.clone(),
+            fresh: false,
+            next_fresh: false,
             style_key: None,
             photos: Default::default(),
             release_art: None,
@@ -260,6 +290,8 @@ impl Browser {
             art,
             root,
             ext,
+            #[cfg(windows)]
+            chrome: Default::default(),
             scratch: String::new(),
             name: String::new(),
             index: None,
@@ -388,7 +420,8 @@ impl Browser {
     }
     fn sleep_others(&mut self) {
         for (i, t) in self.tabs.iter_mut().enumerate() {
-            if i != self.active && !self.pair.is_some_and(|p| p.contains(t.id)) {
+            if i != self.active && t.transfers == 0 && !self.pair.is_some_and(|p| p.contains(t.id))
+            {
                 t.sleep()
             }
         }
@@ -456,8 +489,27 @@ impl Browser {
         self.focus = false;
         self.dirty = true;
     }
+    fn remember_download(&mut self, file: String) {
+        self.unread_download = self.panel != Panel::Downloads;
+        self.downloads.insert(0, file);
+        self.downloads.truncate(100);
+    }
     fn events(&mut self, ctx: &Context) {
         while let Ok((id, event)) = self.rx.try_recv() {
+            if let Event::Download(path, private) = event {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.generation == id) {
+                    t.transfers = t.transfers.saturating_sub(1);
+                }
+                if path.is_empty() {
+                    self.flash("Download canceled or interrupted");
+                } else {
+                    if !private {
+                        self.remember_download(path);
+                    }
+                    self.flash("Saved to Downloads");
+                }
+                continue;
+            }
             let Some(i) = self
                 .tabs
                 .iter()
@@ -523,6 +575,8 @@ impl Browser {
                 }
                 Event::Page(s, done) => {
                     t.busy = !done;
+                    #[cfg(windows)]
+                    t.pause.loading(done);
                     if !done {
                         t.pause.cancel_check();
                     }
@@ -533,12 +587,11 @@ impl Browser {
                         if i == self.active && !self.editing {
                             self.address = s.clone()
                         }
-                        if done
-                            && !self.data.disable_scripts
+                        if !self.data.disable_scripts
                             && self.data.protection.enabled_for(&s)
                             && let Some(view) = &t.view
                         {
-                            blocker::cosmetic(view, true);
+                            blocker::cosmetic(view, &s, true, done);
                         }
                         if !t.private && done {
                             self.data.visit(&s);
@@ -549,19 +602,43 @@ impl Browser {
                         }
                     }
                 }
+                #[cfg(windows)]
+                Event::ExtensionPage(extension) => {
+                    if i == self.active
+                        && !t.private
+                        && t.visible
+                        && self.ext
+                        && !self.data.disable_chrome
+                        && self.panel != Panel::Vault
+                        && !self.exit.asking
+                    {
+                        if self.panel != Panel::Extensions {
+                            self.panel(Panel::Extensions);
+                        }
+                        self.addons.manage = false;
+                        self.chrome.request_page(id, extension);
+                        ctx.request_repaint();
+                    }
+                }
                 Event::Popup(s) => {
                     let private = t.private;
-                    if i == self.active && self.panel != Panel::Vault && allowed(&s) {
-                        self.open(s, private)
+                    if i == self.active
+                        && self.panel != Panel::Vault
+                        && allowed(&s)
+                        && !self.data.protection.blocks_popup(&t.url, &s)
+                    {
+                        if self.panel == Panel::Extensions {
+                            self.background(s)
+                        } else {
+                            self.open(s, private)
+                        }
                     }
                 }
-                Event::Download(s) => {
-                    if !t.private {
-                        self.unread_download = self.panel != Panel::Downloads;
-                        self.downloads.insert(0, s);
-                        self.downloads.truncate(100)
-                    }
+                Event::DownloadStarted => {
+                    t.transfers += 1;
+                    self.flash("Downloading…");
                 }
+                Event::Download(..) => unreachable!(),
             }
         }
         self.exercise(ctx);
@@ -577,7 +654,6 @@ impl Browser {
             if (!show || (i != self.active && other.is_none_or(|(j, _)| i != j))) && t.visible {
                 if let Some(v) = &t.view {
                     let _ = v.set_visible(false);
-                    platform::low_memory(v, true);
                 }
                 t.visible = false;
             }
@@ -613,7 +689,7 @@ impl Browser {
         // Borrow a live regular environment only at webview creation. Holding
         // one permanently would keep the browser process alive on a blank tab.
         #[cfg(windows)]
-        let reuse = if self.tabs[index].view.is_none() && !self.tabs[index].private && !self.ext {
+        let reuse = if self.tabs[index].view.is_none() && !self.tabs[index].private {
             use wry::WebViewExtWindows;
             self.tabs
                 .iter()
@@ -643,13 +719,14 @@ impl Browser {
                 }
             };
             let (title, page, popup, download) = (send(), send(), send(), send());
+            #[cfg(windows)]
+            let menu = send();
             let controller = send();
+            let start_download = send();
+            let private = t.private;
+            let destination = self.download_folder.clone();
             let context = self.context.get_or_insert_with(|| {
-                WebContext::new(Some(self.root.join(if self.ext {
-                    "web-extensions"
-                } else {
-                    "web"
-                })))
+                WebContext::new(Some(self.root.join(self.data.web_folder())))
             });
             let builder = WebViewBuilder::new_with_web_context(context)
                 .with_incognito(t.private)
@@ -667,16 +744,23 @@ impl Browser {
                 })
                 .with_document_title_changed_handler(move |s| title(Event::Title(s)))
                 .with_download_completed_handler(move |_, p, ok| {
-                    download(Event::Download(if ok {
-                        p.map(|v| v.display().to_string())
-                            .unwrap_or("Completed".into())
-                    } else {
-                        "Download failed".into()
-                    }))
+                    let path = p
+                        .filter(|_| ok)
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default();
+                    download(Event::Download(path, private));
                 })
                 .with_on_page_load_handler(move |e, s| {
                     page(Event::Page(s, matches!(e, PageLoadEvent::Finished)))
                 });
+            #[cfg(not(windows))]
+            let builder = builder.with_download_started_handler(move |_, p| {
+                if !downloads::start(destination.as_deref(), p) {
+                    return false;
+                }
+                start_download(Event::DownloadStarted);
+                true
+            });
             let builder = if !t.private && !self.data.disable_scripts {
                 self.addons.attach(builder)
             } else {
@@ -707,14 +791,17 @@ impl Browser {
                     builder
                 };
                 // Keep system phishing protection available and request no background reporting.
-                builder.with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI --disable-breakpad --disable-sync --no-first-run --disable-domain-reliability --disable-component-extensions-with-background-pages")
+                builder.with_additional_browser_args(WEB_ARGS)
             };
             #[cfg(windows)]
             let builder = if self.ext {
                 use wry::WebViewBuilderExtWindows;
                 let b = builder.with_browser_extensions_enabled(true);
                 let path = self.root.join("Extensions");
-                if path.is_dir() && !t.private {
+                if self.data.developer_folders.unwrap_or(self.data.extensions)
+                    && path.is_dir()
+                    && !t.private
+                {
                     b.with_extensions_path(path)
                 } else {
                     b
@@ -725,6 +812,36 @@ impl Browser {
             match builder.build_as_child(frame) {
                 Ok(v) => {
                     platform::attach(&v, controller);
+                    #[cfg(windows)]
+                    if self.ext && !private && !self.data.disable_chrome {
+                        let check = self.smoke.is_some()
+                            && std::env::var_os("BROWSERUST_TEST_EXTENSION_UI").is_some();
+                        if self.chrome.attach_menu(&v, menu, check).is_err() {
+                            self.notice =
+                                "Extension shortcuts unavailable. Use the Extensions panel.".into();
+                        }
+                        ctx.request_repaint();
+                    }
+                    #[cfg(windows)]
+                    if let Err(message) = downloads::attach(&v, destination, move || {
+                        start_download(Event::DownloadStarted)
+                    }) {
+                        self.notice = message;
+                    }
+                    #[cfg(windows)]
+                    {
+                        t.early_filter = None;
+                        if let Err(message) = blocker::early_filter(
+                            &v,
+                            &mut t.early_filter,
+                            !self.data.disable_scripts
+                                && !self.data.protection.disabled
+                                && self.data.protection.exceptions.is_empty(),
+                        ) {
+                            // The ordinary page-load filter remains available.
+                            self.notice = message;
+                        }
+                    }
                     if let Err(message) = self
                         .blocker
                         .attach(&v)
@@ -763,7 +880,6 @@ impl Browser {
         }
         if !t.visible {
             t.pause.resume(v);
-            platform::low_memory(v, false);
             let _ = v.set_visible(true);
             t.visible = true;
         }
@@ -919,7 +1035,8 @@ impl Browser {
         }
         let testing = self.smoke.is_some();
         #[cfg(feature = "screenshots")]
-        let testing = testing || screenshots::enabled() || screenshots::resources();
+        let testing =
+            testing || screenshots::enabled() || screenshots::resources() || screenshots::video();
         if !testing && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.ask_exit();
@@ -946,6 +1063,8 @@ impl Browser {
             }
         }
         if self.exit.asking {
+            #[cfg(windows)]
+            self.chrome.close_surface();
             self.display(frame, ctx, Rect::ZERO);
             self.exit_screen(ctx);
             return;
@@ -957,9 +1076,12 @@ impl Browser {
                     ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()))
                 && addons::archive(&file.to_string_lossy())
             {
-                self.review_file(&file);
+                self.review_file(ctx, &file);
             }
         }
+        #[cfg(windows)]
+        self.chrome_tick(ctx, frame);
+        self.addon_tick();
         self.events(ctx);
         if let Err(error) = self
             .blocker
@@ -968,7 +1090,9 @@ impl Browser {
             self.notice = error;
         }
         #[cfg(feature = "screenshots")]
-        if screenshots::resources() {
+        if screenshots::video() {
+            self.video_step(ctx)
+        } else if screenshots::resources() {
             self.resource_step(ctx)
         }
         let hidden = !testing && ctx.input(|i| i.viewport().minimized == Some(true));
@@ -995,6 +1119,8 @@ impl Browser {
             self.art.thumbs.clear();
         }
         self.display(frame, ctx, rect);
+        #[cfg(windows)]
+        self.extension_display(ctx, frame);
         self.manage_memory(ctx);
         self.persist_changes(ctx);
     }
@@ -1031,7 +1157,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .take_while(|a| a != "--")
         .any(|a| a == "--smoke-test");
     #[cfg(feature = "screenshots")]
-    let preview = screenshots::enabled() || screenshots::resources();
+    let preview = screenshots::enabled() || screenshots::resources() || screenshots::video();
     #[cfg(not(feature = "screenshots"))]
     let preview = false;
     let tmp = (smoke
@@ -1039,7 +1165,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         || std::env::args()
             .take_while(|a| a != "--")
             .any(|a| a == "--temporary-profile"))
-    .then(|| tempfile::tempdir().unwrap());
+    .then(|| {
+        tempfile::Builder::new()
+            .prefix("browserust-check-")
+            .rand_bytes(16)
+            .tempdir()
+            .unwrap()
+    });
     let root = tmp
         .as_ref()
         .map(|t| t.path().to_owned())
@@ -1049,6 +1181,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .data_local_dir()
                 .to_owned()
         });
+    #[cfg(all(windows, feature = "screenshots"))]
+    let root = if smoke {
+        smoke::restart_root().unwrap_or(root)
+    } else {
+        root
+    };
     std::fs::create_dir_all(root.join("web")).unwrap();
     let incoming = if tmp.is_none() {
         let Some(incoming) =
@@ -1068,8 +1206,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_decorations(!cfg!(windows))
         .with_inner_size([1280., 820.])
         .with_min_inner_size([740., 480.]);
+    // Keep single-instance routing on the permanent directory. Fresh windows
+    // use an entirely separate profile, including the vault and WebView store.
+    let fresh = tmp.is_none() && session::fresh_on_launch(&root)?;
+    let temp_session = fresh.then(tempfile::tempdir).transpose()?;
+    let session_dir = temp_session
+        .as_ref()
+        .map(|d| d.path().to_owned())
+        .unwrap_or_else(|| root.clone());
     let init = move |ctx: &Context| {
-        let mut b = Browser::new(ctx, root, smoke);
+        let mut b = Browser::new(ctx, session_dir, smoke);
+        b.fresh = fresh;
+        b.next_fresh = fresh;
+        b.session_root = root;
         if let Some(mut links) = incoming {
             links.watch(ctx);
             b.incoming = Some(links);
@@ -1088,8 +1237,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(move |cc| Ok(Box::new(init(&cc.egui_ctx)))),
     )?;
     if smoke {
-        drop(tmp);
         let code = smoke::exit_code();
+        #[cfg(all(windows, feature = "screenshots"))]
+        if code == 0
+            && std::env::var_os("BROWSERUST_TEST_UBOL").is_some()
+            && std::env::var_os("BROWSERUST_TEST_STORE").is_some()
+            && std::env::var_os("BROWSERUST_TEST_REOPEN").is_none()
+        {
+            smoke::restart(tmp.as_ref().unwrap().path())?;
+        }
+        drop(tmp);
         if code != 0 {
             std::process::exit(code)
         }

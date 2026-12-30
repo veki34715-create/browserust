@@ -2,12 +2,26 @@ use super::*;
 use panels::{hint, primary, section};
 
 impl Browser {
-    fn apply_rules(&mut self, ctx: &Context) {
+    pub(super) fn apply_rules(&mut self, ctx: &Context) {
         self.blocker.configure(&self.data.protection);
         if !self.data.disable_scripts {
-            for tab in self.tabs.iter().filter(|t| t.visible) {
+            for tab in &mut self.tabs {
                 if let Some(view) = &tab.view {
-                    blocker::cosmetic(view, self.data.protection.enabled_for(&tab.url))
+                    #[cfg(windows)]
+                    if let Err(message) = blocker::early_filter(
+                        view,
+                        &mut tab.early_filter,
+                        !self.data.protection.disabled
+                            && self.data.protection.exceptions.is_empty(),
+                    ) {
+                        self.notice = message;
+                    }
+                    blocker::cosmetic(
+                        view,
+                        &tab.url,
+                        self.data.protection.enabled_for(&tab.url),
+                        true,
+                    )
                 }
             }
         }
@@ -24,11 +38,15 @@ impl Browser {
         }
         hint(
             ui,
-            &format!(
-                "{} domains plus ad paths and layout filters. Rules run locally. No request logs.",
-                blocker::count()
-            ),
+            "Protects all sites by default. EasyList and AdAway filters run on this device to block ad requests, pop-ups and page ads.",
         );
+        #[cfg(not(windows))]
+        if self.blocker.basic_only() {
+            hint(
+                ui,
+                "WebKit rejected the full list. Using built-in network rules and EasyList page filters.",
+            );
+        }
         if let Some(message) = self.blocker.error() {
             ui.colored_label(ui.visuals().error_fg_color, message);
             if ui.button("Retry filters").clicked() {
@@ -144,7 +162,7 @@ impl Browser {
         ui.separator();
         hint(
             ui,
-            "Domain filters can miss ads served by the site itself. If a page breaks, try adding a site exception.",
+            "YouTube filtering removes known ad placements and clicks available Skip buttons. Some video ads may still play. Allow a site if filtering breaks it.",
         );
     }
 }

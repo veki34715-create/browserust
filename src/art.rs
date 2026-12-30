@@ -131,11 +131,17 @@ pub(super) fn decode_image(bytes: &[u8]) -> Result<ColorImage, String> {
     if img.width() > 2560 || img.height() > 1600 {
         img = img.thumbnail(2560, 1600)
     }
-    let img = img.into_rgba8();
-    Ok(ColorImage::from_rgba_unmultiplied(
-        [img.width() as _, img.height() as _],
-        img.as_raw(),
-    ))
+    Ok(pixels(img))
+}
+
+// JPEG scenes are already opaque. Building an intermediate RGBA image
+// would allocate another four bytes per pixel alongside the final texture.
+pub(super) fn pixels(img: image::DynamicImage) -> ColorImage {
+    let size = [img.width() as usize, img.height() as usize];
+    match img {
+        image::DynamicImage::ImageRgb8(rgb) => ColorImage::from_rgb(size, rgb.as_raw()),
+        other => ColorImage::from_rgba_unmultiplied(size, other.into_rgba8().as_raw()),
+    }
 }
 pub(super) fn texture(c: &Context, bytes: &[u8]) -> Result<TextureHandle, String> {
     Ok(c.load_texture("art", decode_image(bytes)?, TextureOptions::LINEAR))
@@ -257,7 +263,9 @@ pub const UV: Rect = Rect {
     min: Pos2::ZERO,
     max: Pos2 { x: 1., y: 1. },
 };
-pub const ACCENTS: [u32; 5] = [0xff9868, 0x93afff, 0x7adac0, 0xc0a1ff, 0xff91b7];
+pub const ACCENTS: [u32; 7] = [
+    0xa7cec7, 0x97b7e7, 0xa2c9a2, 0xbeb3d6, 0xe7a9ae, 0xeab780, 0xd3d6db,
+];
 #[derive(Clone, Copy, PartialEq)]
 pub struct Theme {
     pub top: Color32,
@@ -326,4 +334,21 @@ pub fn toggle(ui: &mut Ui, t: Theme, label: &str, value: &mut bool) -> bool {
         a.width() - 45.,
     );
     h.clicked()
+}
+
+#[cfg(test)]
+mod pixel_tests {
+    use super::*;
+    #[test]
+    fn rgb_and_rgba_match_the_original_texture() {
+        let rgb = image::RgbImage::from_raw(2, 1, vec![61, 128, 180, 0, 10, 255]).unwrap();
+        let rgba = image::RgbaImage::from_raw(2, 1, vec![61, 128, 180, 10, 0, 10, 255, 0]).unwrap();
+        for src in [
+            image::DynamicImage::ImageRgb8(rgb),
+            image::DynamicImage::ImageRgba8(rgba),
+        ] {
+            let expected = ColorImage::from_rgba_unmultiplied([2, 1], src.to_rgba8().as_raw());
+            assert_eq!(pixels(src).pixels, expected.pixels);
+        }
+    }
 }

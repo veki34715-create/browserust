@@ -104,6 +104,12 @@ impl Browser {
         let mut m = LayoutMetrics::new(r, clock, links);
         let layout = &self.data.layout;
         if !private {
+            let width = (658. + layout.field_width.clamp(-200, 180) as f32)
+                .min((r.width() - 46.).max(180.));
+            m.field = center(m.field.center(), width, m.field.height());
+            let vertical =
+                (r.height() - 565.).max(0.) * 0.36 * layout.offset.clamp(-100, 100) as f32 / 100.;
+            m.field = m.field.translate(vec2(0., vertical));
             let travel = ((r.width() - m.field.width()) * 0.5 - 40.).max(0.);
             m.field = m
                 .field
@@ -215,6 +221,15 @@ impl Browser {
             self.speed_dial(ui, m, fg);
         }
         self.home_footer(ui, r, fg, private);
+        if self.fresh && !private {
+            lit_text(
+                &p,
+                pos2(r.center().x, r.top() + 28.),
+                "Temporary profile  ·  Changes clear on exit",
+                bold(13.),
+                fg,
+            );
+        }
         if self.engine_picker {
             self.home_engines(ui, m.field, r)
         } else if show_results {
@@ -237,6 +252,8 @@ impl Browser {
         let focus = ui.memory(|m| m.has_focus(id));
         let engaged = !self.home_input.trim().is_empty();
         let hover = ui.rect_contains_pointer(area);
+        let radius = self.data.layout.search_radius();
+        let alpha = (222 + 2 * self.data.layout.field_opacity.clamp(-58, 14) as i16) as u8;
         p.add(
             Shadow {
                 offset: [0, 10],
@@ -244,20 +261,26 @@ impl Browser {
                 spread: 1,
                 color: Color32::from_black_alpha(49),
             }
-            .as_shape(area, 30),
+            .as_shape(area, radius),
         );
         if engaged {
             p.rect_stroke(
                 area.expand(3.),
-                33.,
-                Stroke::new(2_f32, Color32::from_white_alpha(122)),
+                radius + 3,
+                Stroke::new(1.5_f32, self.theme().accent),
                 StrokeKind::Inside,
             );
         }
         p.rect_filled(
             area,
-            30.,
-            surface.gamma_multiply_u8(if focus || hover { 255 } else { 242 }),
+            radius,
+            surface.gamma_multiply_u8(if focus || hover { 255 } else { alpha }),
+        );
+        p.rect_stroke(
+            area,
+            radius,
+            Stroke::new(1_f32, ink.gamma_multiply_u8(40)),
+            StrokeKind::Inside,
         );
         let start = area.left_center();
         let icon = if self.tabs[self.active].private {
@@ -524,7 +547,9 @@ impl Browser {
             let hovered = hit.hovered() || hit.dragged();
             let radius =
                 (side * (0.32 + self.data.layout.radius.clamp(-32, 18) as f32 / 100.)) as u8;
-            glass(&p, tile, radius, hovered, tile_color);
+            if !self.data.layout.plain_tiles || hovered || add {
+                glass(&p, tile, radius, hovered, tile_color);
+            }
             if add {
                 self.art.icon(&p, "plus", tile.center(), side * 0.46, ink)
             } else if !self.photos.paint(
@@ -601,7 +626,7 @@ impl Browser {
         let ink = ink_on(tile_color);
         let y = r.bottom() - if r.height() < 420. { 26. } else { 36. };
         let wide = r.width() > 565.;
-        if !self.data.plain && wide {
+        if !self.data.plain && !self.data.layout.hide_scene && wide {
             let scene = &SCENES[self.scene_index()];
             let name = if self.data.custom_wall {
                 "My wallpaper"
