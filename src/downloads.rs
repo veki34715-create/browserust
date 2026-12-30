@@ -112,6 +112,9 @@ pub struct Transfer {
     pub received: u64,
     pub total: Option<u64>,
     pub private: bool,
+    pub paused: bool,
+    #[cfg(target_os = "linux")]
+    pub handle: Option<gtk::glib::SendWeakRef<webkit2gtk::Download>>,
 }
 impl Transfer {
     fn new(path: PathBuf, private: bool) -> Self {
@@ -121,11 +124,20 @@ impl Transfer {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             path,
             received: 0,
+            paused: false,
+            #[cfg(target_os = "linux")]
+            handle: None,
             total: None,
             private,
         }
     }
     pub fn label(&self) -> String {
+        if self.paused {
+            return format!("Paused  ·  {}", size(self.received));
+        }
+        if let Some(total) = self.total.filter(|&n| n > 0 && self.received >= n) {
+            return format!("{} of {}  ·  Review", size(self.received), size(total));
+        }
         match self.total.filter(|&n| n > 0) {
             Some(n) => format!(
                 "{} of {}  ·  {}%",
@@ -175,9 +187,10 @@ impl Browser {
                 self.unread_download = self.panel != Panel::Downloads;
             }
             #[cfg(not(target_os = "macos"))]
-            Update::Bytes(id, n, total) => {
+            Update::Bytes(id, n, total, paused) => {
                 if let Some(t) = self.active_downloads.iter_mut().find(|t| t.id == id) {
                     t.received = n;
+                    t.paused = paused;
                     t.total = total.filter(|&x| x > 0 && x != u64::MAX);
                 }
             }
@@ -205,7 +218,7 @@ impl Browser {
 pub enum Update {
     Begin(Transfer),
     #[cfg(not(target_os = "macos"))]
-    Bytes(u64, u64, Option<u64>),
+    Bytes(u64, u64, Option<u64>, bool),
     End(u64, Option<PathBuf>),
     Error,
 }
@@ -213,7 +226,97 @@ fn post(send: &SendEvent, e: Update) {
     send(Event::Download(e))
 }
 #[cfg(windows)]
-pub type Queue = Rc<std::cell::RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>>>;
+type Pending = Box<dyn FnOnce() -> Option<Watch>>;
+#[cfg(windows)]
+pub type Queue = Rc<std::cell::RefCell<std::collections::VecDeque<Pending>>>;
+
+#[cfg(windows)]
+pub struct Watch {
+    pub id: u64,
+    op: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation,
+    send: SendEvent,
+    dialog: Option<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_9>,
+    offered: bool,
+    next: Instant,
+    last: Option<(u64, Option<u64>, bool)>,
+}
+
+#[cfg(windows)]
+impl Watch {
+    pub fn review(&self) -> bool {
+        self.dialog
+            .as_ref()
+            .is_some_and(|web| unsafe { web.OpenDefaultDownloadDialog().is_ok() })
+    }
+    pub fn control(&mut self, cancel: bool) -> bool {
+        self.next = Instant::now();
+        unsafe {
+            if cancel {
+                self.op.Cancel()
+            } else if self.last.is_some_and(|p| p.2) {
+                self.op.Resume()
+            } else {
+                self.op.Pause()
+            }
+        }
+        .is_ok()
+    }
+    // A transfer can receive its final bytes while the user is still in the picker.
+    // Read a live snapshot even when WebView2 has no new change event to deliver.
+    pub fn tick(&mut self, ctx: &egui::Context) -> bool {
+        use webview2_com::{Microsoft::Web::WebView2::Win32::*, take_pwstr};
+        use windows::core::PWSTR;
+        let now = Instant::now();
+        if now >= self.next {
+            unsafe {
+                let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+                let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;
+                let valid = self.op.State(&mut state).is_ok();
+                let _ = self.op.InterruptReason(&mut reason);
+                let paused = reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED;
+                if !valid
+                    || state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED
+                    || (state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED && !paused)
+                {
+                    let mut raw = PWSTR::null();
+                    let path = if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED
+                        && self.op.ResultFilePath(&mut raw).is_ok()
+                    {
+                        Some(PathBuf::from(take_pwstr(raw)))
+                    } else {
+                        None
+                    };
+                    post(&self.send, Update::End(self.id, path));
+                    return false;
+                }
+                let mut n = 0;
+                let mut total = -1;
+                let _ = self.op.TotalBytesToReceive(&mut total);
+                if self.op.BytesReceived(&mut n).is_ok() {
+                    let sample = (n.max(0) as u64, total.try_into().ok(), paused);
+                    if !self.offered
+                        && total > 0
+                        && n >= total
+                        && !paused
+                        && self.last == Some(sample)
+                    {
+                        self.offered = self.review();
+                    }
+                    if self.last != Some(sample) {
+                        self.last = Some(sample);
+                        post(
+                            &self.send,
+                            Update::Bytes(self.id, sample.0, sample.1, paused),
+                        );
+                    }
+                }
+                self.next = now + Duration::from_millis(if paused { 850 } else { 160 });
+            }
+        }
+        ctx.request_repaint_after(self.next.saturating_duration_since(now));
+        true
+    }
+}
 #[cfg(windows)]
 pub fn attach(
     view: &wry::WebView,
@@ -225,18 +328,18 @@ pub fn attach(
     ctx: egui::Context,
 ) -> Result<(), String> {
     use webview2_com::{
-        BytesReceivedChangedEventHandler, DownloadStartingEventHandler,
-        Microsoft::Web::WebView2::Win32::*, StateChangedEventHandler, take_pwstr,
+        DownloadStartingEventHandler, Microsoft::Web::WebView2::Win32::*, take_pwstr,
     };
     use windows::core::{HSTRING, Interface, PWSTR};
     use wry::WebViewExtWindows;
-    let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+    let handler = DownloadStartingEventHandler::create(Box::new(move |sender, args| {
         let Some(args) = args else { return Ok(()) };
         let deferral = unsafe { args.GetDeferral()? };
         let (send, dir) = (send.clone(), dir.clone());
         // Leave the native callback before opening a modal system dialog.
         queue.borrow_mut().push_back(Box::new(move || unsafe {
-            let configure = || -> windows::core::Result<()> {
+            let mut watch = None;
+            let mut configure = || -> windows::core::Result<()> {
                 let mut raw = PWSTR::null();
                 args.ResultFilePath(&mut raw)?;
                 let proposed = PathBuf::from(take_pwstr(raw));
@@ -248,54 +351,19 @@ pub fn attach(
                         return args.SetCancel(true);
                     }
                 };
+                args.SetHandled(false)?;
                 args.SetResultFilePath(&HSTRING::from(path.as_path()))?;
                 let op = args.DownloadOperation()?;
-                let mut item = Transfer::new(path, private);
-                let id = item.id;
-                let mut total = -1;
-                let _ = op.TotalBytesToReceive(&mut total);
-                item.total = u64::try_from(total).ok().filter(|n| *n > 0);
-                let progress = send.clone();
-                let mut last = None::<Instant>;
-                op.add_BytesReceivedChanged(
-                    &BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
-                        if let Some(op) = op
-                            && last.is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
-                        {
-                            let mut n = 0;
-                            op.BytesReceived(&mut n)?;
-                            let _ = op.TotalBytesToReceive(&mut total);
-                            post(
-                                &progress,
-                                Update::Bytes(id, n.max(0) as u64, total.try_into().ok()),
-                            );
-                            last = Some(Instant::now());
-                        }
-                        Ok(())
-                    })),
-                    &mut 0,
-                )?;
-                let done = send.clone();
-                op.add_StateChanged(
-                    &StateChangedEventHandler::create(Box::new(move |op, _| {
-                        let Some(op) = op else { return Ok(()) };
-                        let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
-                        op.State(&mut state)?;
-                        if state != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
-                            let mut path = PWSTR::null();
-                            let result = if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED
-                                && op.ResultFilePath(&mut path).is_ok()
-                            {
-                                Some(PathBuf::from(take_pwstr(path)))
-                            } else {
-                                None
-                            };
-                            post(&done, Update::End(id, result));
-                        }
-                        Ok(())
-                    })),
-                    &mut 0,
-                )?;
+                let item = Transfer::new(path, private);
+                watch = Some(Watch {
+                    id: item.id,
+                    op,
+                    send: send.clone(),
+                    dialog: sender.as_ref().and_then(|w| w.cast().ok()),
+                    offered: false,
+                    next: Instant::now(),
+                    last: None,
+                });
                 post(&send, Update::Begin(item));
                 Ok(())
             };
@@ -303,7 +371,13 @@ pub fn attach(
                 let _ = args.SetCancel(true);
                 post(&send, Update::Error);
             }
-            let _ = deferral.Complete();
+            if deferral.Complete().is_err() {
+                if let Some(item) = watch {
+                    post(&send, Update::End(item.id, None));
+                }
+                return None;
+            }
+            watch
         }));
         ctx.request_repaint();
         Ok(())
@@ -347,7 +421,8 @@ pub fn attach(
                     return true;
                 }
             };
-            let item = Transfer::new(path.clone(), private);
+            let mut item = Transfer::new(path.clone(), private);
+            item.handle = Some(dl.downgrade().into());
             let id = item.id;
             let progress = send.clone();
             let last = std::cell::Cell::new(None::<Instant>);
@@ -362,6 +437,7 @@ pub fn attach(
                             id,
                             dl.received_data_length(),
                             dl.response().map(|r| r.content_length()),
+                            false,
                         ),
                     );
                     last.set(Some(Instant::now()));
@@ -424,9 +500,42 @@ pub fn configure<'a>(
         })
 }
 
+#[derive(PartialEq)]
+pub struct FileStamp {
+    pub size: u64,
+    modified: std::time::SystemTime,
+    created: Option<std::time::SystemTime>,
+}
+impl FileStamp {
+    pub fn read(path: &Path) -> Option<Self> {
+        let meta = path.symlink_metadata().ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        Some(Self {
+            size: meta.len(),
+            modified: meta.modified().ok()?,
+            created: meta.created().ok(),
+        })
+    }
+    pub fn delete(&self, path: &Path) -> bool {
+        Self::read(path).as_ref() == Some(self) && std::fs::remove_file(path).is_ok()
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deleted_files_are_verified_before_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = save(dir.path(), "notes.txt", b"old").unwrap();
+        let stamp = FileStamp::read(&file).unwrap();
+        std::fs::write(&file, b"new version").unwrap();
+        assert!(!stamp.delete(&file));
+        assert!(FileStamp::read(&file).unwrap().delete(&file));
+        assert!(!file.exists());
+        assert!(FileStamp::read(dir.path()).is_none());
+    }
     #[test]
     fn progress_labels() {
         let mut d = Transfer::new("test".into(), false);
@@ -435,6 +544,10 @@ mod tests {
         d.total = Some(1_234_500_000);
         assert_eq!(d.label(), "123.45 MB of 1.23 GB  ·  10%");
         assert_eq!(size(0), "0 B");
+        d.received = 1_234_500_000;
+        assert!(d.label().contains("Review"));
+        d.paused = true;
+        assert!(d.label().contains("Paused"));
     }
     #[test]
     fn stays_in_folder_even_with_untrusted_names() {

@@ -2,7 +2,7 @@
 mod actions;
 mod addons;
 #[cfg(windows)]
-const WEB_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI --disable-breakpad --disable-sync --no-first-run --disable-domain-reliability --disable-component-extensions-with-background-pages";
+const WEB_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI --disable-breakpad --disable-sync --no-first-run --disable-domain-reliability";
 mod art;
 mod blocker;
 #[cfg(windows)]
@@ -215,7 +215,9 @@ struct Browser {
     active_downloads: Vec<downloads::Transfer>,
     #[cfg(windows)]
     download_queue: downloads::Queue,
-    download_sizes: std::collections::HashMap<String, u64>,
+    #[cfg(windows)]
+    watchers: Vec<downloads::Watch>,
+    download_sizes: std::collections::HashMap<String, downloads::FileStamp>,
     downloads: Vec<String>,
     unread_download: bool,
     logo: TextureHandle,
@@ -336,6 +338,8 @@ impl Browser {
             active_downloads: vec![],
             #[cfg(windows)]
             download_queue: Default::default(),
+            #[cfg(windows)]
+            watchers: vec![],
             download_sizes: Default::default(),
             downloads: vec![],
             unread_download: false,
@@ -498,8 +502,8 @@ impl Browser {
     }
     fn remember_download(&mut self, file: String) {
         self.unread_download = self.panel != Panel::Downloads;
-        if let Ok(meta) = std::fs::metadata(&file) {
-            self.download_sizes.insert(file.clone(), meta.len());
+        if let Some(meta) = downloads::FileStamp::read(std::path::Path::new(&file)) {
+            self.download_sizes.insert(file.clone(), meta);
         }
         self.downloads.retain(|p| p != &file);
         self.downloads.insert(0, file);
@@ -1085,9 +1089,12 @@ impl Browser {
         {
             let choose = self.download_queue.borrow_mut().pop_front();
             if let Some(choose) = choose {
-                choose();
+                if let Some(watch) = choose() {
+                    self.watchers.push(watch);
+                }
                 ctx.request_repaint();
             }
+            self.watchers.retain_mut(|w| w.tick(ctx));
         }
         #[cfg(target_os = "macos")]
         for item in &mut self.active_downloads {

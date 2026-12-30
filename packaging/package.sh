@@ -59,13 +59,23 @@ else
 </dict></plist>
 PLIST
   codesign --force --sign - Browserust.app
-  pkgbuild --component Browserust.app --install-location /Applications "dist/Browserust-2.3.0-macOS-$(uname -m).pkg"
+  # Make the installed location deterministic, even when another build of this
+  # bundle is discoverable in the checkout or a user's Downloads directory.
+  stage=$(mktemp -d)
+  mkdir -p "$stage/root"
+  ditto Browserust.app "$stage/root/Browserust.app"
+  pkgbuild --analyze --root "$stage/root" "$stage/components.plist"
+  /usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$stage/components.plist"
+  pkgbuild --root "$stage/root" --component-plist "$stage/components.plist" \
+    --identifier io.browserust.Browserust --version 2.3.0 --install-location /Applications "dist/Browserust-2.3.0-macOS-$(uname -m).pkg"
   if [[ ${BROWSERUST_PACKAGE_ONLY:-} == true ]]; then
     exit 0
   fi
   if [[ ${GITHUB_ACTIONS:-} == true ]]; then
     sudo installer -pkg "dist/Browserust-2.3.0-macOS-$(uname -m).pkg" -target /
-    /usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes:0:CFBundleURLSchemes" /Applications/Browserust.app/Contents/Info.plist | grep -qw https
+    plist=/Applications/Browserust.app/Contents/Info.plist
+    cmp "$app/Info.plist" "$plist"
+    plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.1 raw -o - "$plist" | grep -qx https
     codesign --verify --strict /Applications/Browserust.app
     /Applications/Browserust.app/Contents/MacOS/browserust --smoke-test
   else

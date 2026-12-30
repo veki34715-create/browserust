@@ -569,6 +569,7 @@ impl Browser {
         }
         if i != self.active
             && Some(i) != self.partner()
+            && self.tabs[i].transfers == 0
             && self.row(ui, "moon", "Unload this tab", "")
         {
             self.tabs[i].sleep();
@@ -1448,6 +1449,39 @@ impl Browser {
                                     .fill(t.accent),
                                 );
                             }
+                            #[cfg(target_os="linux")]
+                            if ui.button("Cancel").clicked() && let Some(dl)=item.handle.as_ref().and_then(|h|h.upgrade()){
+                                use webkit2gtk::DownloadExt;
+                                dl.cancel();
+                            }
+                            #[cfg(windows)]
+                            if let Some(watch) = self.watchers.iter_mut().find(|w| w.id == item.id)
+                            {
+                                let done=item.total.is_some_and(|total|item.received>=total);
+                                if done {hint(ui,"Check the browser’s security prompt before closing the tab.");}
+                                ui.horizontal(|ui| {
+                                    let toggle = !done
+                                        && ui
+                                            .button(if item.paused { "Resume" } else { "Pause" })
+                                            .clicked();
+                                    if ui
+                                        .button("Review")
+                                        .on_hover_text("Open WebView2 downloads to check warnings")
+                                        .clicked()
+                                        && !watch.review()
+                                    {
+                                        self.notice =
+                                            "Open the original tab to review this download.".into();
+                                    }
+                                    let stop = ui.button("Cancel").clicked();
+                                    if toggle || stop {
+                                        if !watch.control(stop) {
+                                            self.notice = "Download command unavailable".into();
+                                        }
+                                        ui.ctx().request_repaint();
+                                    }
+                                });
+                            }
                             ui.add_space(6.);
                         }
                     });
@@ -1557,7 +1591,7 @@ impl Browser {
                     let extension = p == Panel::Downloads && addons::archive(u);
                     let w = r.width()
                         - if p == Panel::Downloads {
-                            if extension { 133. } else { 103. }
+                            if extension { 163. } else { 133. }
                         } else if bookmarks || extension {
                             103.
                         } else {
@@ -1593,7 +1627,26 @@ impl Browser {
                         .download_sizes
                         .get(u)
                         .filter(|_| p == Panel::Downloads)
-                        .map(|&n| format!("{}  ·  {}", downloads::size(n), u));
+                        .map(|n| format!("{}  ·  {}", downloads::size(n.size), u));
+                    if p == Panel::Downloads
+                        && self
+                            .art
+                            .button(
+                                ui,
+                                center(
+                                    end - vec2(if extension { 103. } else { 74. }, 0.),
+                                    24.,
+                                    24.,
+                                ),
+                                "trash-2",
+                                "Delete file from disk",
+                                16.,
+                                t.dim,
+                            )
+                            .clicked()
+                    {
+                        action = Some((i, 6));
+                    }
                     if p == Panel::Downloads
                         && self
                             .art
@@ -1653,7 +1706,11 @@ impl Browser {
                             ui,
                             center(end - vec2(14., 0.), 24., 24.),
                             "x",
-                            "Remove",
+                            if p == Panel::Downloads {
+                                "Remove from list"
+                            } else {
+                                "Remove"
+                            },
                             16.,
                             t.dim,
                         )
@@ -1700,6 +1757,29 @@ impl Browser {
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("crx")) =>
                 {
                     self.review_file(ui.ctx(), std::path::Path::new(&u));
+                }
+                6 if p == Panel::Downloads => {
+                    let path = std::path::Path::new(&u);
+                    if rfd::MessageDialog::new()
+                        .set_title("Delete downloaded file?")
+                        .set_description(format!("Permanently delete this file from disk?\n\n{u}"))
+                        .set_buttons(rfd::MessageButtons::YesNo)
+                        .set_level(rfd::MessageLevel::Warning)
+                        .show()
+                        == rfd::MessageDialogResult::Yes
+                    {
+                        if self
+                            .download_sizes
+                            .get(&u)
+                            .is_some_and(|stamp| stamp.delete(path))
+                        {
+                            self.downloads.remove(i);
+                            self.download_sizes.remove(&u);
+                            self.flash("File deleted");
+                        } else {
+                            self.notice="Could not delete the file. Check whether it changed, moved or is in use.".into();
+                        }
+                    }
                 }
                 5 if p == Panel::Downloads => {
                     if let Some(dir) = std::path::Path::new(&u).parent() {

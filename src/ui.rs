@@ -212,7 +212,14 @@ impl Browser {
                         );
                     }
                     if hit.clicked() {
-                        self.panel(Panel::Downloads);
+                        #[cfg(windows)]
+                        let reviewed = item.total.is_some_and(|n| item.received >= n)
+                            && self.watchers.iter().any(|w| w.id == item.id && w.review());
+                        #[cfg(not(windows))]
+                        let reviewed = false;
+                        if !reviewed {
+                            self.panel(Panel::Downloads);
+                        }
                     }
                     r.min.y += 35.;
                 }

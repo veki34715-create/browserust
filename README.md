@@ -21,7 +21,7 @@ On Ubuntu, run `sudo apt install ./Browserust-2.3.0-Ubuntu24-amd64.deb` in the d
 
 ## What's new in 2.3.0
 
-- **Downloads** — Choose the destination folder for each file. The toolbar and Downloads panel show transferred bytes and, when available, the total and percentage. Windows and Linux use engine progress events. On macOS, the file size is shown as it becomes available, without an estimated total. Use the folder icon beside a finished download to open its location.
+- **Downloads** — Choose the destination folder for each file. The toolbar and Downloads panel show transferred bytes and, when available, the total and percentage. Windows reads live transfer state and Linux uses engine progress events. On Windows choose **Pause**, **Resume**, **Cancel** or **Review** in Downloads. If a security warning appears, review it before closing the tab. Linux also offers **Cancel**. On macOS, the file size is shown as it becomes available, without an estimated total. Use the folder icon beside a finished download to open its location. The × removes a record from the list. The trash button permanently deletes the file after confirmation.
 - **Address bar** — Click the address or press Ctrl+L to select it, copy it or type a replacement. Click again to position the caret.
 - **Report a problem** — Open Settings to start a public [GitHub issue](https://github.com/veki34715-create/browserust/issues/new). Omit sensitive information.
 
