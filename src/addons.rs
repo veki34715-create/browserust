@@ -109,7 +109,7 @@ type Checked<T> = Result<T, &'static str>;
 
 fn catalog_url(slug: &str) -> String {
     format!(
-        "https://raw.githubusercontent.com/veki34715-create/browserust/v2.2.0/extensions/{slug}.zip"
+        "https://raw.githubusercontent.com/veki34715-create/browserust/v2.3.0/extensions/{slug}.zip"
     )
 }
 fn download(raw: &str, expected: Option<&str>) -> Checked<Vec<u8>> {
@@ -548,17 +548,27 @@ impl Browser {
         self.addons.review(result);
         if let Some(p) = self.addons.pending.as_ref() {
             let file = format!("{}.zip", p.info.name.replace(['/', '\\'], "_"));
-            if let Some(path) = self
-                .download_folder
+            let folder = if cfg!(test) || self.smoke.is_some() {
+                self.download_folder.clone()
+            } else {
+                let Some(dir) = downloads::pick_folder(self.download_folder.as_deref(), &file)
+                else {
+                    self.addons.pending = None;
+                    self.addons.message = Some("Download canceled.".into());
+                    return;
+                };
+                Some(dir)
+            };
+            if let Some(path) = folder
                 .as_ref()
                 .and_then(|d| downloads::save(d, &file, &p.bytes).ok())
             {
                 self.remember_download(path.display().to_string());
                 self.addons.message =
-                    Some("Saved to Downloads. Review access before installing.".into());
+                    Some("Package saved. Review access before installing.".into());
             } else {
                 self.addons.message =
-                    Some("Could not save a copy to Downloads. You can still install it.".into());
+                    Some("Could not save a copy in this folder. You can still install it.".into());
             }
         }
         if self.panel != Panel::Extensions {
@@ -769,15 +779,16 @@ impl Browser {
                 )
                 .clicked()
             {
-                if let Some(path) = self
-                    .download_folder
-                    .as_ref()
-                    .and_then(|d| downloads::save(d, &format!("{name}.zip"), bytes).ok())
-                {
+                let file = format!("{name}.zip");
+                let Some(folder) = downloads::pick_folder(self.download_folder.as_deref(), &file)
+                else {
+                    return;
+                };
+                if let Ok(path) = downloads::save(&folder, &file, bytes) {
                     self.remember_download(path.display().to_string());
-                    self.addons.message = Some("ZIP saved to Downloads.".into());
+                    self.addons.message = Some("ZIP saved.".into());
                 } else {
-                    self.addons.message = Some("Could not save the ZIP to Downloads.".into());
+                    self.addons.message = Some("Could not save the ZIP in this folder.".into());
                 }
             }
         }

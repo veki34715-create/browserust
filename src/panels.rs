@@ -768,20 +768,22 @@ impl Browser {
             }
         }
         ui.separator();
+        if self.row(ui, "circle-alert", "Report a problem", "GitHub") {
+            self.panel(Panel::Web);
+            self.open(
+                "https://github.com/veki34715-create/browserust/issues/new".into(),
+                false,
+            );
+            return;
+        }
         self.default_browser(ui);
         ui.separator();
         self.sign_in_settings(ui);
         ui.separator();
         section(ui, "Startup and home");
-        self.dirty |= toggle(
-            ui,
-            t,
-            "Restore regular tabs on startup",
-            &mut self.data.restore,
-        );
         hint(
             ui,
-            "On exit, choose what to keep. With automatic restore off, saved pages appear in a restore prompt. Pins reopen automatically.",
+            "Regular tabs are saved on exit. Choose whether to restore them next time. Pins reopen automatically.",
         );
         ui.add_space(3.);
         let save = ui
@@ -1414,12 +1416,41 @@ impl Browser {
                 let _ = std::fs::create_dir_all(&path);
                 open_folder(path);
             }
-            let active: usize = self.tabs.iter().map(|tab| tab.transfers).sum();
-            if active != 0 {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(format!("{active} in progress"));
-                });
+            let private = self.tabs[self.active].private;
+            if self.active_downloads.iter().any(|d| d.private == private) {
+                section(ui, "Downloading");
+                ScrollArea::vertical()
+                    .id_salt("live")
+                    .max_height(207.)
+                    .show(ui, |ui| {
+                        for item in self
+                            .active_downloads
+                            .iter()
+                            .filter(|d| d.private == private)
+                        {
+                            let name = item.path.file_name().unwrap_or_default().to_string_lossy();
+                            ui.add(
+                                Label::new(RichText::new(name.as_ref()).font(bold(14.))).truncate(),
+                            )
+                            .on_hover_text(item.path.display().to_string());
+                            ui.horizontal(|ui| {
+                                if item.total.is_none() {
+                                    ui.spinner();
+                                }
+                                ui.label(RichText::new(item.label()).size(12.5).color(t.dim));
+                            });
+                            if let Some(total) = item.total {
+                                ui.add(
+                                    ProgressBar::new(
+                                        (item.received as f64 / total as f64).min(0.999) as f32,
+                                    )
+                                    .desired_height(5.)
+                                    .fill(t.accent),
+                                );
+                            }
+                            ui.add_space(6.);
+                        }
+                    });
             }
             if !self.downloads.is_empty() {
                 hint(
@@ -1450,6 +1481,16 @@ impl Browser {
             })
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
+        if indices.is_empty()
+            && p == Panel::Downloads
+            && q.is_empty()
+            && self
+                .active_downloads
+                .iter()
+                .any(|d| d.private == self.tabs[self.active].private)
+        {
+            return;
+        }
         if indices.is_empty() {
             ui.add_space(26.);
             let (glyph, title, note) = if !q.is_empty() {
@@ -1514,7 +1555,14 @@ impl Browser {
                         ui.painter().rect_filled(r, 7., t.hover);
                     }
                     let extension = p == Panel::Downloads && addons::archive(u);
-                    let w = r.width() - if bookmarks || extension { 103. } else { 72. };
+                    let w = r.width()
+                        - if p == Panel::Downloads {
+                            if extension { 133. } else { 103. }
+                        } else if bookmarks || extension {
+                            103.
+                        } else {
+                            72.
+                        };
                     if p == Panel::Downloads {
                         self.art
                             .icon(ui.painter(), "download", pt + vec2(15., 0.), 18., t.dim)
@@ -1541,10 +1589,30 @@ impl Browser {
                         t.fg,
                         w,
                     );
+                    let detail = self
+                        .download_sizes
+                        .get(u)
+                        .filter(|_| p == Panel::Downloads)
+                        .map(|&n| format!("{}  ·  {}", downloads::size(n), u));
+                    if p == Panel::Downloads
+                        && self
+                            .art
+                            .button(
+                                ui,
+                                center(end - vec2(if extension { 73. } else { 44. }, 0.), 24., 24.),
+                                "folder-open",
+                                "Show in folder",
+                                17.,
+                                t.dim,
+                            )
+                            .clicked()
+                    {
+                        action = Some((i, 5))
+                    }
                     left(
                         ui.painter(),
                         pt + vec2(33., 10.),
-                        u,
+                        detail.as_deref().unwrap_or(u),
                         FontId::proportional(12.),
                         t.dim,
                         w,
@@ -1620,6 +1688,7 @@ impl Browser {
                             self.data.remove_reading(&u);
                         }
                         _ => {
+                            self.download_sizes.remove(&u);
                             self.downloads.remove(i);
                         }
                     }
@@ -1631,6 +1700,11 @@ impl Browser {
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("crx")) =>
                 {
                     self.review_file(ui.ctx(), std::path::Path::new(&u));
+                }
+                5 if p == Panel::Downloads => {
+                    if let Some(dir) = std::path::Path::new(&u).parent() {
+                        open_folder(dir.to_owned());
+                    }
                 }
                 4 if p == Panel::Downloads => self.review_file(ui.ctx(), std::path::Path::new(&u)),
                 _ if p == Panel::Downloads => {

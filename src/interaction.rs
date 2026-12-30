@@ -4,21 +4,16 @@ use super::*;
 use egui::Event as Input;
 
 #[test]
-fn exit_cancel_save_and_restore_with_pointer() {
+fn exit_saves_without_prompt_and_restore_on_launch() {
     let mut s = Shell::new();
     s.b.go("https://session.example/");
     s.b.ask_exit();
     s.settle();
-    s.press(Key::Escape, Modifiers::NONE);
-    assert!(!s.b.exit.asking && !s.b.exit.done);
-    s.b.ask_exit();
-    s.settle();
-    s.click(790., 514.);
     assert!(s.b.exit.done);
     s.b = Browser::new(&s.ctx, s._dir.path().to_owned(), false);
     s.settle();
     assert_eq!(s.b.data.previous.len(), 1);
-    s.click(1130., 102.);
+    s.press(Key::Enter, NONE);
     assert_eq!(s.b.tabs[s.b.active].url, "https://session.example/");
     assert!(s.b.data.previous.is_empty());
 }
@@ -628,4 +623,46 @@ fn extension_tabs_start_installed_and_switch_with_pointer() {
     s.b.panel(Panel::Web);
     s.b.panel(Panel::Extensions);
     assert!(!s.b.addons.manage);
+}
+
+#[test]
+fn populated_address_copies_and_accepts_paste() {
+    let mut s = Shell::new();
+    let url = "https://example.org/a?b=1";
+    s.b.go(url);
+    s.settle();
+    s.click(344., 62.);
+    let out = s.ctx.run(
+        RawInput {
+            focused: true,
+            events: vec![Input::Copy],
+            ..Default::default()
+        },
+        |ctx| {
+            s.b.draw(ctx);
+        },
+    );
+    assert!(
+        out.platform_output
+            .commands
+            .iter()
+            .any(|cmd| matches!(cmd,OutputCommand::CopyText(value) if value==url))
+    );
+    s.frame(vec![Input::Paste("https://example.org/new".into())], NONE);
+    s.press(Key::Enter, NONE);
+    assert_eq!(s.url(), "https://example.org/new");
+}
+
+#[test]
+fn dismiss_startup_offer_keeps_new_window_blank() {
+    let mut s = Shell::new();
+    s.b.data.restore = true;
+    s.b.go("https://saved.example/");
+    s.b.ask_exit();
+    s.settle();
+    s.b = Browser::new(&s.ctx, s._dir.path().to_owned(), false);
+    s.settle();
+    assert_eq!(s.b.data.previous.len(), 1);
+    s.press(Key::Escape, NONE);
+    assert!(s.b.data.previous.is_empty() && s.url().is_empty());
 }

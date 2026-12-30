@@ -510,7 +510,8 @@ impl Browser {
                 .on_hover_cursor(CursorIcon::Text);
             paint_address(ui.painter(), r, page, t);
             if hit.clicked() || hit.gained_focus() {
-                self.focus = true;
+                // A native child can own keyboard focus even while egui sees pointer input.
+                self.command(&c, "L", false);
                 c.request_repaint()
             }
             return;
@@ -546,7 +547,14 @@ impl Browser {
                 )));
             out.state.store(&c, hit.id);
         }
-        self.editing = hit.has_focus();
+        self.editing =
+            hit.has_focus() || (ui.memory(|m| m.has_focus(id)) && !c.input(|i| i.focused));
+        if hit.is_pointer_button_down_on() {
+            self.focus_page = false;
+            if let Some(view) = &self.tabs[self.active].view {
+                let _ = view.focus_parent();
+            }
+        }
         let modes = self.quick_search || self.address.trim_start().starts_with('>');
         if hit.changed() || self.quick_search {
             if hit.changed() {

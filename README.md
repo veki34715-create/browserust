@@ -2,7 +2,7 @@
 
 Browserust is a desktop browser for Windows, Linux and macOS. Its interface and application logic are written in Rust. It uses the system web engine through Wry, so a new tab can show a full start page without starting a web content process.
 
-[Download 2.2.0](https://github.com/veki34715-create/browserust/releases/tag/v2.2.0) · [Installer checks](https://github.com/veki34715-create/browserust/actions/workflows/build.yml) · [MIT license](LICENSE)
+[Download 2.3.0](https://github.com/veki34715-create/browserust/releases/tag/v2.3.0) · [Installer checks](https://github.com/veki34715-create/browserust/actions/workflows/build.yml) · [MIT license](LICENSE)
 
 ![Browserust 2.0 with a personalized start page](assets/preview.png)
 
@@ -10,34 +10,39 @@ Browserust is a desktop browser for Windows, Linux and macOS. Its interface and 
 
 | System | Installer | Runtime |
 | --- | --- | --- |
-| Windows x64 | [Setup EXE](https://github.com/veki34715-create/browserust/releases/download/v2.2.0/Browserust-2.2.0-Windows-x64.exe) | WebView2 |
-| Ubuntu 24.04 x64 | [Debian package](https://github.com/veki34715-create/browserust/releases/download/v2.2.0/Browserust-2.2.0-Ubuntu24-amd64.deb) | WebKitGTK 4.1 and X11 or XWayland |
-| macOS Apple Silicon | [ARM64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.2.0/Browserust-2.2.0-macOS-arm64.pkg) | WKWebView |
-| macOS Intel | [x86_64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.2.0/Browserust-2.2.0-macOS-x86_64.pkg) | WKWebView |
+| Windows x64 | [Setup EXE](https://github.com/veki34715-create/browserust/releases/download/v2.3.0/Browserust-2.3.0-Windows-x64.exe) | WebView2 |
+| Ubuntu 24.04 x64 | [Debian package](https://github.com/veki34715-create/browserust/releases/download/v2.3.0/Browserust-2.3.0-Ubuntu24-amd64.deb) | WebKitGTK 4.1 and X11 or XWayland |
+| macOS Apple Silicon | [ARM64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.3.0/Browserust-2.3.0-macOS-arm64.pkg) | WKWebView |
+| macOS Intel | [x86_64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.3.0/Browserust-2.3.0-macOS-x86_64.pkg) | WKWebView |
 
-Close Browserust before installing an update. These installers have no verified publisher signature or Apple notarization. Windows and macOS may warn or block installation. The Mac app has an ad hoc signature. Use the [SHA-256 checksums](https://github.com/veki34715-create/browserust/releases/download/v2.2.0/SHA256SUMS.txt) to check your download.
+Close Browserust before installing an update. These installers have no verified publisher signature or Apple notarization. Windows and macOS may warn or block installation. The Mac app has an ad hoc signature. Use the [SHA-256 checksums](https://github.com/veki34715-create/browserust/releases/download/v2.3.0/SHA256SUMS.txt) to check your download.
 
-On Ubuntu, run `sudo apt install ./Browserust-2.2.0-Ubuntu24-amd64.deb` in the download folder.
+On Ubuntu, run `sudo apt install ./Browserust-2.3.0-Ubuntu24-amd64.deb` in the download folder.
 
-## What's new in 2.2.0
+## What's new in 2.3.0
+
+- **Downloads** — Choose the destination folder for each file. The toolbar and Downloads panel show transferred bytes and, when available, the total and percentage. Windows and Linux use engine progress events. On macOS, the file size is shown as it becomes available, without an estimated total. Use the folder icon beside a finished download to open its location.
+- **Address bar** — Click the address or press Ctrl+L to select it, copy it or type a replacement. Click again to position the caret.
+- **Report a problem** — Open Settings to start a public [GitHub issue](https://github.com/veki34715-create/browserust/issues/new). Omit sensitive information.
+
+## Browser features
 
 - **Extension menus on Windows** — Right-click a page to use **Edit Cookies** with Cookie Editor or open another compatible tool under **Extensions**.
 - **Content filtering** — The shield adds EasyList rules, site-specific controls and more YouTube filtering. [See how filtering works](docs/filtering.md).
 
 - **Chrome Web Store on Windows** — Open a listing and select **Add to Browserust** in the address bar, or paste its link or extension ID under **Extensions → Manage extensions**. Browserust checks the store and developer signatures, shows the requested permissions and asks before installing. The extension manager also offers uBlock Origin Lite, the Chromium Manifest V3 edition. [Read about compatibility and updates](extensions/README.md).
 - **Sign-ins** — In **Settings → When Browserust opens**, choose **Keep sign-ins** to reuse the existing profile, subject to each site's login expiry. **Start fresh** opens a blank temporary profile each launch. In this mode, changes such as bookmarks, passwords, extensions and settings are temporary. Switch back to **Keep sign-ins** and restart to use your original profile. Downloaded files remain on disk. A temporary profile is not a secure erase feature.
-- **Downloads** — Ctrl+J opens the list and the system Downloads folder. Browserust keeps tabs with active transfers out of automatic unloading. Browser security prompts, site restrictions and file permissions still apply.
 - **Personalization** — Use **Customize → Theme designer** for six palettes, individual colors, and theme export/import. **Layout and toolbar** adjusts button order, spacing, address field corners, search field size, opacity, vertical placement, tiles and wallpaper framing.
 
 ## Getting started
 
 - **Default browser** — Install Browserust, then open **Settings → Set as default browser**. Confirm the change in your system settings if prompted. Choose Browserust for both HTTP and HTTPS. A link from another app opens in a regular tab in the current window or starts Browserust. Apps using an embedded viewer can ignore this choice.
-- **Extensions** — The puzzle button opens **Installed extensions** with controls for installed Chrome and portable extensions. On Windows, select **Open** under an enabled extension to use its popup, side panel or settings. You can also right-click a regular page and choose **Edit Cookies** for Cookie Editor or **Extensions** for other supported tools. Choose **Manage extensions** on the right, then **Add** in the gallery. Browserust downloads the package over HTTPS, verifies its digest, saves a copy in Downloads and shows a site access review. Choose **Install extension** to finish. You can also paste a direct HTTPS link, choose a local ZIP or XPI, or use the puzzle icon beside a compatible file in Downloads. The four original extensions remain available offline. Review the [supported Manifest V3 features](extensions/README.md) before installing third-party code. The portable gallery is independent of the Windows Chrome extension manager. Scripts and styles can read or transmit data. Only install extensions you trust. Reopen older tabs after saving your work.
-- **Session recovery** — When you close the window, choose **Save & quit**, **Close tabs & quit**, or **Cancel**. On the next launch, choose **Restore** to reopen saved page addresses or **Dismiss** to forget them. Turn on **Settings → Restore regular tabs on startup** to reopen saved tabs automatically. Private tabs, form contents, scroll positions and page navigation stacks are excluded. Pinned pages reopen separately. Closing the window with only blank or private tabs keeps an unclaimed restore offer.
+- **Extensions** — The puzzle button opens **Installed extensions** with controls for installed Chrome and portable extensions. On Windows, select **Open** under an enabled extension to use its popup, side panel or settings. You can also right-click a regular page and choose **Edit Cookies** for Cookie Editor or **Extensions** for other supported tools. Choose **Manage extensions** on the right, then **Add** in the gallery. Browserust downloads the package over HTTPS, verifies its digest, saves a copy in your chosen folder and shows a site access review. Choose **Install extension** to finish. You can also paste a direct HTTPS link, choose a local ZIP or XPI, or use the puzzle icon beside a compatible file in Downloads. The four original extensions remain available offline. Review the [supported Manifest V3 features](extensions/README.md) before installing third-party code. The portable gallery is independent of the Windows Chrome extension manager. Scripts and styles can read or transmit data. Only install extensions you trust. Reopen older tabs after saving your work.
+- **Session recovery** — Quitting saves regular tab addresses. Choose **Restore** on the next launch or **Start new session** to forget them. Pinned pages reopen separately. Private tabs, form contents, scroll positions and page navigation stacks are excluded. Finish active downloads before closing the browser.
 
-| Layout and toolbar | Choosing what to keep |
-| --- | --- |
-| ![Personal layout and custom clock](assets/personal.png) | ![Save or discard tabs on exit](assets/quit.png) |
+| Layout and toolbar |
+| --- |
+| ![Personal layout and custom clock](assets/personal.png) |
 
 ## Privacy tools
 

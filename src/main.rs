@@ -102,8 +102,7 @@ enum Event {
     Popup(String),
     #[cfg(windows)]
     ExtensionPage(String),
-    DownloadStarted,
-    Download(String, bool),
+    Download(downloads::Update),
     Location,
     #[cfg(not(target_os = "macos"))]
     Focused,
@@ -213,6 +212,10 @@ struct Browser {
     session_root: PathBuf,
     fresh: bool,
     next_fresh: bool,
+    active_downloads: Vec<downloads::Transfer>,
+    #[cfg(windows)]
+    download_queue: downloads::Queue,
+    download_sizes: std::collections::HashMap<String, u64>,
     downloads: Vec<String>,
     unread_download: bool,
     logo: TextureHandle,
@@ -330,6 +333,10 @@ impl Browser {
             #[cfg(target_os = "linux")]
             gtk_idle: 0,
             notice,
+            active_downloads: vec![],
+            #[cfg(windows)]
+            download_queue: Default::default(),
+            download_sizes: Default::default(),
             downloads: vec![],
             unread_download: false,
             logo,
@@ -491,23 +498,20 @@ impl Browser {
     }
     fn remember_download(&mut self, file: String) {
         self.unread_download = self.panel != Panel::Downloads;
+        if let Ok(meta) = std::fs::metadata(&file) {
+            self.download_sizes.insert(file.clone(), meta.len());
+        }
+        self.downloads.retain(|p| p != &file);
         self.downloads.insert(0, file);
+        if let Some(old) = self.downloads.get(100) {
+            self.download_sizes.remove(old);
+        }
         self.downloads.truncate(100);
     }
     fn events(&mut self, ctx: &Context) {
         while let Ok((id, event)) = self.rx.try_recv() {
-            if let Event::Download(path, private) = event {
-                if let Some(t) = self.tabs.iter_mut().find(|t| t.generation == id) {
-                    t.transfers = t.transfers.saturating_sub(1);
-                }
-                if path.is_empty() {
-                    self.flash("Download canceled or interrupted");
-                } else {
-                    if !private {
-                        self.remember_download(path);
-                    }
-                    self.flash("Saved to Downloads");
-                }
+            if let Event::Download(update) = event {
+                self.download_event(id, update);
                 continue;
             }
             let Some(i) = self
@@ -522,7 +526,11 @@ impl Browser {
             match event {
                 #[cfg(not(target_os = "macos"))]
                 Event::Focused => {
-                    if t.visible && self.second_view.is_some() && self.smoke.is_none() {
+                    if i == self.active && t.visible && !self.focus && self.editing {
+                        ctx.memory_mut(|m| m.surrender_focus(Id::new("address")));
+                        self.dismiss_search();
+                    }
+                    if self.tabs[i].visible && self.second_view.is_some() && self.smoke.is_none() {
                         self.activate_pane(i);
                     }
                 }
@@ -634,10 +642,6 @@ impl Browser {
                         }
                     }
                 }
-                Event::DownloadStarted => {
-                    t.transfers += 1;
-                    self.flash("Downloading…");
-                }
                 Event::Download(..) => unreachable!(),
             }
         }
@@ -722,7 +726,8 @@ impl Browser {
             #[cfg(windows)]
             let menu = send();
             let controller = send();
-            let start_download = send();
+            let download = std::rc::Rc::new(download);
+            let automatic = self.smoke.is_some();
             let private = t.private;
             let destination = self.download_folder.clone();
             let context = self.context.get_or_insert_with(|| {
@@ -743,24 +748,11 @@ impl Browser {
                     NewWindowResponse::Deny
                 })
                 .with_document_title_changed_handler(move |s| title(Event::Title(s)))
-                .with_download_completed_handler(move |_, p, ok| {
-                    let path = p
-                        .filter(|_| ok)
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default();
-                    download(Event::Download(path, private));
-                })
                 .with_on_page_load_handler(move |e, s| {
                     page(Event::Page(s, matches!(e, PageLoadEvent::Finished)))
                 });
-            #[cfg(not(windows))]
-            let builder = builder.with_download_started_handler(move |_, p| {
-                if !downloads::start(destination.as_deref(), p) {
-                    return false;
-                }
-                start_download(Event::DownloadStarted);
-                true
-            });
+            #[cfg(target_os = "macos")]
+            let builder = downloads::configure(builder, destination, automatic, private, download);
             let builder = if !t.private && !self.data.disable_scripts {
                 self.addons.attach(builder)
             } else {
@@ -822,10 +814,18 @@ impl Browser {
                         }
                         ctx.request_repaint();
                     }
+                    #[cfg(target_os = "linux")]
+                    downloads::attach(&v, destination, automatic, private, download);
                     #[cfg(windows)]
-                    if let Err(message) = downloads::attach(&v, destination, move || {
-                        start_download(Event::DownloadStarted)
-                    }) {
+                    if let Err(message) = downloads::attach(
+                        &v,
+                        destination,
+                        automatic,
+                        private,
+                        download,
+                        self.download_queue.clone(),
+                        ctx.clone(),
+                    ) {
                         self.notice = message;
                     }
                     #[cfg(windows)]
@@ -1081,6 +1081,21 @@ impl Browser {
         }
         #[cfg(windows)]
         self.chrome_tick(ctx, frame);
+        #[cfg(windows)]
+        {
+            let choose = self.download_queue.borrow_mut().pop_front();
+            if let Some(choose) = choose {
+                choose();
+                ctx.request_repaint();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        for item in &mut self.active_downloads {
+            if let Ok(meta) = item.path.metadata() {
+                item.received = meta.len();
+            }
+            ctx.request_repaint_after(Duration::from_millis(300));
+        }
         self.addon_tick();
         self.events(ctx);
         if let Err(error) = self

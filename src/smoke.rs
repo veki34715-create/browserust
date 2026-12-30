@@ -30,6 +30,8 @@ pub struct Smoke {
     wake: Option<Instant>,
     cold: Option<Instant>,
     checks: u8,
+    #[cfg(windows)]
+    saw_progress: bool,
     probe: Option<Receiver<Duration>>,
 }
 
@@ -51,10 +53,15 @@ fn serve(mut stream: std::net::TcpStream) -> std::io::Result<()> {
         }
     }
     if path == "/attachment" {
-        return write!(
+        write!(
             stream,
-            "HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=\"browserust-check.txt\"\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nConnection: close\r\n\r\nnative"
-        );
+            "HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=\"browserust-check.txt\"\r\nContent-Type: text/plain\r\nContent-Length: 1048576\r\nConnection: close\r\n\r\n"
+        )?;
+        for _ in 0..16 {
+            stream.write_all(&[b'n'; 65536])?;
+            std::thread::sleep(Duration::from_millis(70));
+        }
+        return Ok(());
     }
     if matches!(
         path,
@@ -154,6 +161,8 @@ impl Smoke {
             wake: None,
             cold: None,
             checks: 0,
+            #[cfg(windows)]
+            saw_progress: false,
             probe: None,
         }
     }
@@ -449,10 +458,19 @@ impl Browser {
                 }
             }
             #[cfg(windows)]
+            27 if self.active_downloads.iter().any(|item| {
+                item.received > 0 && item.received < 1048576 && item.total == Some(1048576)
+            }) =>
+            {
+                self.smoke.as_mut().unwrap().saw_progress = true;
+                return;
+            }
+            #[cfg(windows)]
             27 if self.downloads.len() == 1 && tab.transfers == 0 => {
                 let file = std::path::Path::new(&self.downloads[0]);
                 if file.parent() != self.download_folder.as_deref()
-                    || std::fs::read(file).as_deref().ok() != Some(b"native")
+                    || !test.saw_progress
+                    || std::fs::read(file).ok() != Some(vec![b'n'; 1048576])
                 {
                     eprintln!("Unexpected attachment location or content {file:?}");
                     finish(48);
@@ -471,14 +489,14 @@ impl Browser {
                 let file = std::path::Path::new(&self.downloads[0]);
                 if file.parent() != self.download_folder.as_deref()
                     || std::fs::read(file).as_deref().ok() != Some(b"generated")
-                    || std::fs::read(&self.downloads[1]).as_deref().ok() != Some(b"native")
+                    || std::fs::metadata(&self.downloads[1]).map(|m| m.len()).ok() != Some(1048576)
                 {
                     eprintln!("Generated download or filename collision failure {file:?}");
                     finish(48);
                     return;
                 }
                 println!(
-                    "Downloads folder, duplicate name, HTTP attachment and blob checks passed."
+                    "Live byte progress, downloads folder, duplicate name, HTTP attachment and blob checks passed."
                 );
                 if !self.ext {
                     finish(0);

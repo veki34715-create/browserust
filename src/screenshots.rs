@@ -23,7 +23,6 @@ const VIEWS: &[(&str, f32, f32)] = &[
     ("restore", 1280., 820.),
     ("personal", 1360., 850.),
     ("personal-home", 1360., 850.),
-    ("quit", 1280., 820.),
     ("themes", 1280., 850.),
     ("vault", 1280., 820.),
     ("protection", 1280., 820.),
@@ -148,12 +147,6 @@ impl Browser {
                 }
             }
             "restore" => self.data.previous = defaults().into_iter().map(|p| p.url).collect(),
-            "quit" => {
-                for p in defaults() {
-                    self.open(p.url, false);
-                }
-                self.ask_exit();
-            }
             "themes" => self.panel(Panel::Themes),
             "protection" => self.panel(Panel::Protection),
             "vault" => self.panel(Panel::Vault),

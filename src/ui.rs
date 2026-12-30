@@ -101,6 +101,17 @@ impl Browser {
                 s.text_styles.insert(TextStyle::Button, bold(13.));
             });
         }
+        if !self.data.previous.is_empty()
+            && self.panel == Panel::Web
+            && !self.tabs[self.active].private
+        {
+            self.second_view = None;
+            CentralPanel::default()
+                .frame(Frame::new().fill(t.top))
+                .show(c, |ui| self.wallpaper(ui, ui.max_rect()));
+            self.resume_popup(c);
+            return Rect::ZERO;
+        }
         self.keys(c);
         self.second_view = None;
         let mut page = Rect::NOTHING;
@@ -152,13 +163,58 @@ impl Browser {
                     }
                     r.min.y += self.show_suggestions(ui, field, r);
                 }
-                if !self.data.previous.is_empty()
-                    && !self.tabs[self.active].private
-                    && self.panel == Panel::Web
+                if self.panel == Panel::Web
                     && !self.suggest
+                    && let Some(item) = self
+                        .active_downloads
+                        .iter()
+                        .find(|d| d.private == self.tabs[self.active].private)
                 {
-                    self.resume_strip(ui, Rect::from_min_size(r.min, vec2(r.width(), 40.)));
-                    r.min.y += 40.;
+                    let row = Rect::from_min_size(r.min, vec2(r.width(), 35.));
+                    let hit = ui
+                        .interact(row, Id::new("download-progress"), Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand);
+                    let p = ui.painter();
+                    p.rect_filled(row, 0., if hit.hovered() { t.hover } else { t.bar });
+                    self.art.icon(
+                        p,
+                        "download",
+                        row.left_center() + vec2(23., 0.),
+                        17.,
+                        t.accent,
+                    );
+                    left(
+                        p,
+                        row.left_center() + vec2(43., 0.),
+                        &item.path.file_name().unwrap_or_default().to_string_lossy(),
+                        bold(13.),
+                        t.fg,
+                        row.width() - 344.,
+                    );
+                    p.text(
+                        row.right_center() - vec2(20., 0.),
+                        Align2::RIGHT_CENTER,
+                        item.label(),
+                        bold(13.),
+                        t.fg,
+                    );
+                    if let Some(total) = item.total {
+                        p.rect_filled(
+                            Rect::from_min_size(
+                                row.left_bottom() - vec2(0., 3.),
+                                vec2(
+                                    row.width() * (item.received as f32 / total as f32).min(1.),
+                                    3.,
+                                ),
+                            ),
+                            0.,
+                            t.accent,
+                        );
+                    }
+                    if hit.clicked() {
+                        self.panel(Panel::Downloads);
+                    }
+                    r.min.y += 35.;
                 }
                 if self.data.bar {
                     let area = Rect::from_min_size(r.min, vec2(r.width(), 32.));

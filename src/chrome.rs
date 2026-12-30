@@ -468,7 +468,7 @@ impl Browser {
                         if let Some(path) = review.saved.take() {
                             self.remember_download(path.display().to_string());
                             self.chrome.note =
-                                "Saved to Downloads. Review permissions to install.".into();
+                                "Package saved. Review permissions to install.".into();
                         }
                         self.chrome.pending = Some(review);
                     }
@@ -587,7 +587,17 @@ impl Browser {
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| raw.clone());
         let root = self.root.join("ChromePackages");
-        let folder = self.download_folder.clone();
+        let folder = if local.is_none() && self.smoke.is_none() {
+            let Some(chosen) =
+                downloads::pick_folder(self.download_folder.as_deref(), "extension package")
+            else {
+                m.note = "Download canceled.".into();
+                return;
+            };
+            Some(chosen)
+        } else {
+            self.download_folder.clone()
+        };
         let repaint = ctx.clone();
         let (tx, rx) = channel();
         m.loading = Some(rx);
@@ -609,7 +619,7 @@ impl Browser {
                     let file = format!("{}.{ext}", review.name.replace(['/', '\\'], "_"));
                     let directory = folder.ok_or("Downloads folder unavailable.")?;
                     review.saved=Some(downloads::save(&directory,&file,&bytes)
-                        .map_err(|_|"Cannot save this package to Downloads. Check disk space and permissions.")?);
+                        .map_err(|_|"Cannot save this package in the chosen folder. Check disk space and permissions.")?);
                 }
                 Ok(review)
             })();
