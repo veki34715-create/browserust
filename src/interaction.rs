@@ -632,8 +632,10 @@ fn populated_address_copies_and_accepts_paste() {
     s.b.go(url);
     s.settle();
     s.click(344., 62.);
+    s.time += 1. / 60.;
     let out = s.ctx.run(
         RawInput {
+            time: Some(s.time),
             focused: true,
             events: vec![Input::Copy],
             ..Default::default()
@@ -665,4 +667,64 @@ fn dismiss_startup_offer_keeps_new_window_blank() {
     assert_eq!(s.b.data.previous.len(), 1);
     s.press(Key::Escape, NONE);
     assert!(s.b.data.previous.is_empty() && s.url().is_empty());
+}
+
+#[test]
+fn settings_page_is_a_reusable_local_tab() {
+    let mut s = Shell::new();
+    s.b.go("https://example.test/");
+    let id = s.b.tabs[s.b.active].id;
+    s.b.panel(Panel::Settings);
+    s.settle();
+    assert!(s.b.tabs[s.b.active].settings);
+    assert_eq!(title(&s.b.tabs[s.b.active]), "Settings");
+    s.b.panel(Panel::Settings);
+    s.settle();
+    assert_eq!(s.b.tabs.len(), 2);
+    for size in [vec2(740., 480.), vec2(1350., 860.)] {
+        s.size = size;
+        for n in 0..17 {
+            s.b.settings.section = n;
+            s.settle();
+        }
+    }
+    s.b.snapshot_profile();
+    assert!(s.b.data.pins.is_empty());
+    assert!(
+        !s.b.data
+            .history
+            .iter()
+            .any(|u| u.starts_with("browserust:"))
+    );
+    s.press(Key::Escape, NONE);
+    assert_eq!(s.b.tabs[s.b.active].id, id);
+    s.b.go("browserust://settings");
+    s.settle();
+    s.b.go("https://other.example/");
+    s.settle();
+    assert!(!s.b.tabs[s.b.active].settings);
+    assert_eq!(s.url(), "https://other.example/");
+}
+#[test]
+fn startup_choices_keep_private_pages_out() {
+    for mode in [1, 2, 3] {
+        let mut s = Shell::new();
+        s.b.data.prefs.startup = mode;
+        s.b.data.prefs.pages = vec!["https://startup.test".into()];
+        s.b.go("https://resume.test");
+        s.b.open("https://private.test".into(), true);
+        s.b.ask_exit();
+        s.settle();
+        let b = Browser::new(&s.ctx, s._dir.path().to_owned(), false);
+        assert_eq!(b.tabs.len(), 1);
+        assert_eq!(
+            b.tabs[0].url,
+            match mode {
+                1 => "https://resume.test/",
+                2 => "",
+                _ => "https://startup.test",
+            }
+        );
+        assert!(b.data.previous.is_empty());
+    }
 }

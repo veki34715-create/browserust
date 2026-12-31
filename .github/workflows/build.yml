@@ -38,6 +38,7 @@ jobs:
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging/windows.iss
           if ($LASTEXITCODE) { throw 'Packaging failed' }
           $installer = Get-ChildItem dist/*.exe
+          Copy-Item -LiteralPath 'target/release/browserust.exe' -Destination ([IO.Path]::ChangeExtension($installer.FullName, 'bin'))
           $setup = Start-Process $installer.FullName -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
           if ($setup.ExitCode) { throw 'Setup failed' }
           $associations = Get-ItemProperty 'HKCU:\Software\Clients\StartMenuInternet\Browserust\Capabilities\URLAssociations'

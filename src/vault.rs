@@ -12,6 +12,8 @@ use std::{
 };
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+#[path = "vault_import.rs"]
+mod import;
 type Outcome<T> = Result<T, &'static str>;
 type Secret = Zeroizing<String>;
 type VaultKey = Zeroizing<[u8; 32]>;
@@ -208,6 +210,7 @@ struct Editor {
 
 #[derive(Default)]
 pub struct Vault {
+    imported: Option<(usize, usize)>,
     tab: Option<u64>,
     last_action: Option<Instant>,
     create: Option<bool>,
@@ -387,6 +390,23 @@ impl Vault {
             if self.editor.is_some() {
                 self.edit(ui, t, root);
             } else {
+                if ui.button("Import CSV…").clicked() {
+                    self.message = None;
+                    self.imported = None;
+                    match import::choose(self.session.as_mut().unwrap(), root) {
+                        Ok(n) => self.imported = n,
+                        Err(e) => self.message = Some(e),
+                    }
+                }
+                hint(
+                    ui,
+                    "Exported CSV files contain readable passwords. Remove the export after checking your import.",
+                );
+                if let Some((a, s)) = self.imported {
+                    ui.label(format!(
+                        "Added {a} logins. Skipped {s} duplicates or unsupported rows."
+                    ));
+                }
                 self.list(ui, t);
             }
         }
@@ -635,6 +655,18 @@ mod tests {
 
     const PASS: &str = "twelve synthetic login words";
 
+    #[test]
+    fn import_csv_is_local_and_non_destructive() {
+        let dir = tempdir().unwrap();
+        let mut v = session();
+        let rows=b"name,url,username,password,note\nSite,https://example.test/,abc,\"a,b\",ok\nDuplicate,https://example.test/,abc,replacement,\nInvalid,file:///tmp,user,no,\n";
+        assert_eq!(import::merge(&mut v, dir.path(), rows), Ok((1, 2)));
+        assert_eq!(v.logins.last().unwrap().password, "a,b");
+        assert_eq!(import::merge(&mut v, dir.path(), rows), Ok((0, 3)));
+        assert!(import::merge(&mut v, dir.path(), b"url,password\nhttps://x.test/,abc").is_err());
+        let sealed = std::fs::read(dir.path().join(FILE)).unwrap();
+        assert!(!sealed.windows(12).any(|s| s == b"example.test"));
+    }
     fn sample() -> Login {
         Login {
             site: "browserust.example".into(),

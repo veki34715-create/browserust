@@ -496,7 +496,12 @@ impl Browser {
         let t = self.theme();
         let c = ui.ctx().clone();
         let id = Id::new("address");
-        let page = &self.tabs[self.active].url;
+        let settings_url = String::from("browserust://settings");
+        let page = if self.tabs[self.active].settings {
+            &settings_url
+        } else {
+            &self.tabs[self.active].url
+        };
         if !page.is_empty()
             && !self.focus
             && !self.editing

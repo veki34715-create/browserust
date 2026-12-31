@@ -49,6 +49,26 @@ impl Browser {
         self.toast = Some((s.to_string(), Instant::now()));
     }
     pub fn panel(&mut self, p: Panel) {
+        if p == Panel::Settings {
+            if !self.tabs[self.active].settings {
+                let from = self.tabs[self.active].id;
+                let origin = self.panel;
+                if let Some(i) = self.tabs.iter().position(|t| t.settings) {
+                    self.select(i)
+                } else {
+                    self.open(String::new(), false);
+                    let tab = &mut self.tabs[self.active];
+                    tab.settings = true;
+                    tab.title = "Settings".into();
+                }
+                self.settings.from = Some(from);
+                if origin == Panel::Menu {
+                    self.panel_stack.push(Panel::Menu)
+                }
+            }
+            self.show_panel(Panel::Settings);
+            return;
+        }
         let next =
             if p == self.panel && !matches!(p, Panel::Shortcut | Panel::Edit | Panel::TabTools) {
                 Panel::Web
@@ -82,6 +102,13 @@ impl Browser {
     }
     pub fn back_panel(&mut self) {
         let p = self.panel_stack.pop().unwrap_or(Panel::Web);
+        if self.panel == Panel::Settings && self.tabs[self.active].settings {
+            let from = self.settings.from.take();
+            self.close(self.active);
+            if let Some(i) = self.tabs.iter().position(|t| Some(t.id) == from) {
+                self.select(i)
+            }
+        }
         self.show_panel(p)
     }
     fn show_panel(&mut self, p: Panel) {
@@ -144,7 +171,7 @@ impl Browser {
             "N" => self.open(String::new(), false),
             "W" => self.close(i),
             "L" | "K" => {
-                if self.panel != Panel::Web {
+                if self.panel != Panel::Web && self.panel != Panel::Settings {
                     self.panel(Panel::Web);
                 }
                 self.focus = true;

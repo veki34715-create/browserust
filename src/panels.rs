@@ -298,7 +298,7 @@ impl Browser {
                         self.tab_list(ui, false)
                     }
                     Panel::TabTools => self.tab_tools(ui),
-                    Panel::Settings => self.settings(ui),
+                    Panel::Settings => {}
                     Panel::Personal => self.personal(ui),
                     Panel::Customize => self.custom(ui),
                     Panel::Privacy => self.privacy(ui),
@@ -749,44 +749,9 @@ impl Browser {
         }
         h.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
     }
-    fn settings(&mut self, ui: &mut Ui) {
+    pub fn home_setting(&mut self, ui: &mut Ui) {
         let t = self.theme();
-        for (glyph, label, tail, p) in [
-            (
-                "search",
-                "Search engine",
-                SEARCH[self.data.search].0,
-                Panel::Engines,
-            ),
-            ("palette", "Appearance and shortcuts", "", Panel::Customize),
-            ("puzzle", "Extensions", "", Panel::Extensions),
-            ("shield-check", "Privacy and site data", "", Panel::Privacy),
-            ("lock-keyhole", "Password vault", "", Panel::Vault),
-        ] {
-            if self.row(ui, glyph, label, tail) {
-                self.panel(p);
-                return;
-            }
-        }
-        ui.separator();
-        if self.row(ui, "circle-alert", "Report a problem", "GitHub") {
-            self.panel(Panel::Web);
-            self.open(
-                "https://github.com/veki34715-create/browserust/issues/new".into(),
-                false,
-            );
-            return;
-        }
-        self.default_browser(ui);
-        ui.separator();
-        self.sign_in_settings(ui);
-        ui.separator();
-        section(ui, "Startup and home");
-        hint(
-            ui,
-            "Regular tabs are saved on exit. Choose whether to restore them next time. Pins reopen automatically.",
-        );
-        ui.add_space(3.);
+        section(ui, "Home button");
         let save = ui
             .horizontal(|ui| {
                 let mut input = ui.new_child(
@@ -822,6 +787,9 @@ impl Browser {
             }
         }
         ui.add_space(3.);
+    }
+    pub fn zoom_setting(&mut self, ui: &mut Ui) {
+        let t = self.theme();
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::hover());
         left(
             ui.painter(),
@@ -871,6 +839,9 @@ impl Browser {
             self.dirty = true;
         }
         ui.separator();
+    }
+    pub fn performance_settings(&mut self, ui: &mut Ui) {
+        let t = self.theme();
         section(ui, "Memory saver");
         #[cfg(windows)]
         {
@@ -996,18 +967,6 @@ impl Browser {
             ui,
             "Unloading keeps the address but stops playback and discards unsaved work.",
         );
-        ui.separator();
-        if self.row(
-            ui,
-            "external-link",
-            "Browserust releases",
-            env!("CARGO_PKG_VERSION"),
-        ) {
-            self.open(
-                "https://github.com/veki34715-create/browserust/releases".into(),
-                self.tabs[self.active].private,
-            )
-        }
     }
     #[cfg(windows)]
     pub fn unpacked_extensions(&mut self, ui: &mut Ui) {
@@ -1039,7 +998,7 @@ impl Browser {
             self.flash("Path copied")
         }
     }
-    fn privacy(&mut self, ui: &mut Ui) {
+    pub fn privacy(&mut self, ui: &mut Ui) {
         let t = self.theme();
         hint(
             ui,
@@ -1169,7 +1128,7 @@ impl Browser {
             ui.separator();
         }
     }
-    fn custom(&mut self, ui: &mut Ui) {
+    pub fn custom(&mut self, ui: &mut Ui) {
         let t = self.theme();
         if self.row(ui, "palette", "Theme designer", "") {
             self.panel(Panel::Themes);
@@ -1241,6 +1200,10 @@ impl Browser {
         );
         self.dirty |= toggle(ui, t, "Reduce motion", &mut self.data.disable_motion);
         ui.separator();
+        self.new_tab_settings(ui);
+    }
+    pub fn new_tab_settings(&mut self, ui: &mut Ui) {
+        let t = self.theme();
         section(ui, "Start page");
         self.dirty |= toggle(ui, t, "Search only", &mut self.data.clean_home);
         if !self.data.clean_home {

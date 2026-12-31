@@ -26,7 +26,11 @@ const VIEWS: &[(&str, f32, f32)] = &[
     ("themes", 1280., 850.),
     ("vault", 1280., 820.),
     ("protection", 1280., 820.),
-    ("settings", 1130., 735.),
+    ("settings", 1350., 860.),
+    ("compact-settings", 740., 480.),
+    ("migration", 1200., 820.),
+    ("advanced", 1210., 800.),
+    ("updates", 1180., 750.),
     ("menu", 1210., 755.),
     ("quick", 1200., 760.),
     ("results", 1200., 760.),
@@ -161,7 +165,16 @@ impl Browser {
                 self.panel(Panel::History);
             }
             "downloads" => self.panel(Panel::Downloads),
-            "settings" => self.panel(Panel::Settings),
+            "settings" | "compact-settings" | "migration" | "advanced" | "updates" => {
+                self.settings = Default::default();
+                self.settings.section = match key {
+                    "migration" => 1,
+                    "advanced" => 14,
+                    "updates" => 16,
+                    _ => 0,
+                };
+                self.panel(Panel::Settings);
+            }
             "light-panel" => {
                 self.data.light = true;
                 self.panel(Panel::Customize)

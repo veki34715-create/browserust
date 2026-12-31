@@ -15,6 +15,7 @@ mod interaction;
 #[cfg(target_os = "macos")]
 mod mac;
 mod memory;
+mod migrate;
 mod panels;
 mod personal;
 mod platform;
@@ -25,12 +26,14 @@ mod scenes;
 mod screenshots;
 mod search;
 mod session;
+mod settings;
 mod smoke;
 mod split;
 mod system;
 mod tabs;
 mod themes;
 mod ui;
+mod updates;
 mod vault;
 use actions::is_command;
 use art::*;
@@ -54,6 +57,7 @@ use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder}
 
 #[derive(Default)]
 struct Tab {
+    settings: bool,
     id: u64,
     generation: u64,
     revision: u64,
@@ -140,6 +144,9 @@ enum Panel {
     Extensions,
 }
 struct Browser {
+    settings: settings::Page,
+    migration: migrate::Migration,
+    updates: updates::Updates,
     style_key: Option<(art::Theme, bool, bool)>,
     photos: personal::Photos,
     release_art: Option<Instant>,
@@ -261,9 +268,16 @@ impl Browser {
         let download_folder = if smoke {
             Some(root.join("Downloads"))
         } else {
-            downloads::folder()
+            data.prefs
+                .folder
+                .clone()
+                .filter(|p| p.is_dir())
+                .or_else(downloads::folder)
         };
         let mut b = Self {
+            settings: Default::default(),
+            migration: Default::default(),
+            updates: Default::default(),
             download_folder,
             session_root: root.clone(),
             fresh: false,
@@ -357,7 +371,17 @@ impl Browser {
                 b.open(url, false);
                 b.tabs[b.active].pinned = true;
             }
-            if b.data.restore {
+            if b.data.prefs.startup == 1 && !b.data.previous.is_empty() {
+                b.restore_previous();
+            } else if b.data.prefs.startup == 2 {
+                b.data.previous.clear();
+                b.open(String::new(), false);
+            } else if b.data.prefs.startup == 3 {
+                b.data.previous.clear();
+                for url in b.data.prefs.pages.clone() {
+                    b.open(url, false)
+                }
+            } else if b.data.restore {
                 for s in std::mem::take(&mut b.data.session)
                     .into_iter()
                     .filter(|s| allowed(s))
@@ -365,7 +389,7 @@ impl Browser {
                     b.open(s, false)
                 }
             }
-            if !b.tabs.is_empty() {
+            if !b.tabs.is_empty() && b.data.prefs.startup == 0 {
                 b.select(b.data.selected.min(b.tabs.len() - 1));
             }
             for s in system::arguments() {
@@ -422,7 +446,12 @@ impl Browser {
         self.address = self.tabs[i].url.clone();
         self.focus = false;
         self.editing = false;
-        self.panel = Panel::Web;
+        self.panel = if self.tabs[i].settings {
+            self.home_focus = false;
+            Panel::Settings
+        } else {
+            Panel::Web
+        };
         self.filter.clear();
         self.dirty = true;
         if self.data.economy {
@@ -449,7 +478,7 @@ impl Browser {
         let t = self.tabs.remove(i);
         if !t.private && !t.url.is_empty() {
             self.closed.push(t.url);
-            if self.closed.len() > 25 {
+            while self.closed.len() > self.data.prefs.closed {
                 self.closed.remove(0);
             }
         }
@@ -473,10 +502,21 @@ impl Browser {
         self.quick_search = false;
         self.home_highlight = None;
         self.engine_picker = false;
-        let Some(url) = resolve(raw, self.data.search) else {
+        if raw
+            .trim()
+            .trim_end_matches('/')
+            .eq_ignore_ascii_case("browserust://settings")
+        {
+            self.panel(Panel::Settings);
+            return;
+        }
+        let Some(mut url) = resolve(raw, self.data.search) else {
             self.notice = "Enter an HTTP or HTTPS address or a search.".into();
             return;
         };
+        if !allowed(raw.trim()) {
+            self.data.prefs.localize(&mut url, self.data.search);
+        }
         self.notice.clear();
         self.home_input.clear();
         self.find = None;
@@ -486,6 +526,11 @@ impl Browser {
         {
             self.notice = e.to_string();
             return;
+        }
+        if t.settings {
+            t.settings = false;
+            self.panel = Panel::Web;
+            self.panel_stack.clear();
         }
         t.busy = true;
         t.loading_since = Some(Instant::now());
@@ -637,6 +682,7 @@ impl Browser {
                     if i == self.active
                         && self.panel != Panel::Vault
                         && allowed(&s)
+                        && !self.data.prefs.deny_popups
                         && !self.data.protection.blocks_popup(&t.url, &s)
                     {
                         if self.panel == Panel::Extensions {
@@ -731,7 +777,7 @@ impl Browser {
             let menu = send();
             let controller = send();
             let download = std::rc::Rc::new(download);
-            let automatic = self.smoke.is_some();
+            let automatic = self.smoke.is_some() || self.data.prefs.auto_download;
             let private = t.private;
             let destination = self.download_folder.clone();
             let context = self.context.get_or_insert_with(|| {
@@ -740,11 +786,12 @@ impl Browser {
             let builder = WebViewBuilder::new_with_web_context(context)
                 .with_incognito(t.private)
                 .with_general_autofill_enabled(self.data.autofill && !t.private)
-                .with_devtools(true)
+                .with_devtools(self.data.prefs.devtools)
+                .with_autoplay(self.data.prefs.autoplay)
                 .with_focused(
                     index == self.active && self.smoke.is_none() && ctx.input(|i| i.focused),
                 )
-                .with_back_forward_navigation_gestures(true)
+                .with_back_forward_navigation_gestures(self.data.prefs.gestures)
                 .with_bounds(rect)
                 .with_navigation_handler(|s| allowed(&s) || s == "about:blank")
                 .with_new_window_req_handler(move |s, _| {
@@ -759,6 +806,11 @@ impl Browser {
             let builder = downloads::configure(builder, destination, automatic, private, download);
             let builder = if !t.private && !self.data.disable_scripts {
                 self.addons.attach(builder)
+            } else {
+                builder
+            };
+            let builder = if self.data.prefs.large_text && !self.data.disable_scripts {
+                builder.with_initialization_script("document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent='body,p,li,article,button,input,textarea{font-size:max(20px,1rem)!important}';document.head?.appendChild(s)},{once:true})")
             } else {
                 builder
             };
@@ -1103,6 +1155,8 @@ impl Browser {
             }
             ctx.request_repaint_after(Duration::from_millis(300));
         }
+        self.updates.poll(ctx);
+        self.migration.poll(ctx);
         self.addon_tick();
         self.events(ctx);
         if let Err(error) = self
@@ -1220,6 +1274,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    let mut updates = updates::Updates::default();
+    if tmp.is_none() && !session::fresh_on_launch(&root)? && settings::auto_check(&root) {
+        updates.start();
+        #[cfg(windows)]
+        let executable = std::env::current_exe()?;
+        #[cfg(windows)]
+        if updates.startup() {
+            drop(incoming);
+            std::process::Command::new(executable)
+                .arg("--")
+                .args(system::arguments())
+                .spawn()?;
+            return Ok(());
+        }
+    }
     #[cfg(target_os = "macos")]
     let _events = mac::listen();
     let viewport = ViewportBuilder::default()
@@ -1238,6 +1307,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| root.clone());
     let init = move |ctx: &Context| {
         let mut b = Browser::new(ctx, session_dir, smoke);
+        b.updates = updates;
         b.fresh = fresh;
         b.next_fresh = fresh;
         b.session_root = root;

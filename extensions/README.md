@@ -27,10 +27,10 @@ Open **Manage extensions**. **Get extensions** downloads one of the first four p
 
 | Extension | Effect | Download |
 | --- | --- | --- |
-| [Large type](large-type/) | Enlarge article text and list items. | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.3.0/extensions/large-type.zip) |
-| [Wide code](wide-code/) | Wrap long lines in code samples. | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.3.0/extensions/wide-code.zip) |
-| [Focus ring](focus-ring/) | Highlight keyboard focus with a two-tone outline. | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.3.0/extensions/focus-ring.zip) |
-| [Night paper](night-paper/) | Give article pages a dark reading palette. | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.3.0/extensions/night-paper.zip) |
+| [Large type](large-type/) | Enlarge article text and list items. | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.4.0/extensions/large-type.zip) |
+| [Wide code](wide-code/) | Wrap long lines in code samples. | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.4.0/extensions/wide-code.zip) |
+| [Focus ring](focus-ring/) | Highlight keyboard focus with a two-tone outline. | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.4.0/extensions/focus-ring.zip) |
+| [Night paper](night-paper/) | Give article pages a dark reading palette. | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.4.0/extensions/night-paper.zip) |
 | [Page meter](page-meter/) | Shows your reading progress at the top of a page | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.0.0/extensions/page-meter.zip) |
 | [Still](still/) | Reduces page animations and transitions | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.0.0/extensions/still.zip) |
 | [Reading room](reading-room/) | Adds space and larger text to articles | [ZIP](https://raw.githubusercontent.com/veki34715-create/browserust/v2.0.0/extensions/reading-room.zip) |

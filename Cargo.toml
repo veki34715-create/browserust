@@ -1,6 +1,6 @@
 [package]
 name = "browserust"
-version = "2.3.0"
+version = "2.4.0"
 license = "MIT"
 edition = "2024"
 description = "Local-first desktop browser"
@@ -15,6 +15,9 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 serde_json = "1"
 
 [dependencies]
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+csv = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
 adblock = "0.14"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 ureq = {version = "3.6.1", default-features = false, features = ["native-tls-no-default"]}

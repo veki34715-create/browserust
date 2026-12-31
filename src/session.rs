@@ -92,6 +92,9 @@ impl Browser {
         self.finish_write();
         self.snapshot_profile();
         self.data.session.clear();
+        if self.data.prefs.clear_exit {
+            self.data.clear_history();
+        }
         if keep {
             let urls: Vec<_> = self.restorable().map(|t| t.url.clone()).collect();
             if !urls.is_empty() {
@@ -151,7 +154,10 @@ impl Browser {
         if self.data.previous.is_empty() {
             return;
         }
-        let replace = self.tabs[self.active].url.is_empty() && !self.tabs[self.active].private;
+        let replace = self
+            .tabs
+            .get(self.active)
+            .is_some_and(|t| t.url.is_empty() && !t.settings && !t.private);
         let blank = self.active;
         let mut start = self.tabs.len();
         let pages = std::mem::take(&mut self.data.previous);

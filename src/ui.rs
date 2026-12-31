@@ -112,6 +112,10 @@ impl Browser {
             self.resume_popup(c);
             return Rect::ZERO;
         }
+        if self.update_dialog(c) {
+            self.second_view = None;
+            return Rect::ZERO;
+        }
         self.keys(c);
         self.second_view = None;
         let mut page = Rect::NOTHING;
@@ -277,6 +281,15 @@ impl Browser {
                     self.rail(ui, rail);
                     r.min.x += width;
                 }
+                if self.tabs[self.active].settings
+                    && matches!(self.panel, Panel::Settings | Panel::Web)
+                {
+                    self.settings_page(ui, r);
+                    if border {
+                        resize(ui, screen)
+                    }
+                    return;
+                }
                 let drawer = if self.panel != Panel::Web {
                     let w = if self.panel == Panel::Menu {
                         315.
@@ -327,7 +340,10 @@ impl Browser {
                     r = selected
                 }
                 let tab = &self.tabs[self.active];
-                if tab.url.is_empty() {
+                if tab.settings {
+                    body.painter().rect_filled(r, 0., t.top);
+                    text(body.painter(), r.center(), "Settings", bold(24.), t.dim);
+                } else if tab.url.is_empty() {
                     self.home(&mut body, r)
                 } else if tab.failed {
                     text(
@@ -422,7 +438,8 @@ impl Browser {
             if hit.clicked() && available {
                 if key == "Home" {
                     if self.data.home.is_empty() {
-                        if self.tabs[self.active].url.is_empty() {
+                        if self.tabs[self.active].url.is_empty() && !self.tabs[self.active].settings
+                        {
                             self.select(self.active)
                         } else {
                             self.open(String::new(), self.tabs[self.active].private)

@@ -93,6 +93,7 @@ pub fn defaults() -> Vec<Link> {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub prefs: crate::settings::Prefs,
     pub layout: crate::personal::LayoutOptions,
     pub previous: Vec<String>,
     pub previous_index: usize,
@@ -166,6 +167,7 @@ impl Profile {
             && !self.economy
     }
     pub fn normalize(&mut self) {
+        self.prefs.normalize();
         if self.search >= SEARCH.len() {
             self.search = 0
         }
@@ -195,6 +197,7 @@ impl Profile {
         ] {
             list.retain(|s| allowed(s))
         }
+        self.history.truncate(self.prefs.history);
         let saved: std::collections::HashSet<_> = self.bookmarks.iter().collect();
         self.aliases.retain(|k, _| saved.contains(k));
         self.folders.retain(|k, _| saved.contains(k));
@@ -290,7 +293,7 @@ impl Profile {
         }
         self.history.retain(|v| v != s);
         self.history.insert(0, s.into());
-        if self.history.len() > 500 {
+        while self.history.len() > self.prefs.history {
             let last = self.history.pop().unwrap();
             self.forget_url(&last)
         }

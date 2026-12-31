@@ -109,7 +109,7 @@ type Checked<T> = Result<T, &'static str>;
 
 fn catalog_url(slug: &str) -> String {
     format!(
-        "https://raw.githubusercontent.com/veki34715-create/browserust/v2.3.0/extensions/{slug}.zip"
+        "https://raw.githubusercontent.com/veki34715-create/browserust/v2.4.0/extensions/{slug}.zip"
     )
 }
 fn download(raw: &str, expected: Option<&str>) -> Checked<Vec<u8>> {

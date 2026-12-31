@@ -19,13 +19,13 @@ MimeType=x-scheme-handler/http;x-scheme-handler/https;
 ENTRY
   cat > "$root/DEBIAN/control" <<'CONTROL'
 Package: browserust
-Version: 2.3.0
+Version: 2.4.0
 Architecture: amd64
 Maintainer: Browserust <veki34715-create@users.noreply.github.com>
 Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64, libxkbcommon-x11-0, libgl1, libx11-6, libssl3t64, libc6 (>= 2.39), xdg-utils
 Description: Desktop browser with a native Rust interface
 CONTROL
-  dpkg-deb -Zxz -z9 --root-owner-group --build "$root" dist/Browserust-2.3.0-Ubuntu24-amd64.deb
+  dpkg-deb -Zxz -z9 --root-owner-group --build "$root" dist/Browserust-2.4.0-Ubuntu24-amd64.deb
   sudo dpkg -i dist/*.deb
   grep -q "x-scheme-handler/https" /usr/share/applications/browserust.desktop
   timeout 60 xvfb-run -a /usr/bin/browserust --smoke-test
@@ -47,8 +47,8 @@ else
 <key>CFBundleIdentifier</key><string>io.browserust.Browserust</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Browserust</string>
-<key>CFBundleVersion</key><string>2.3.0</string>
-<key>CFBundleShortVersionString</key><string>2.3.0</string>
+<key>CFBundleVersion</key><string>2.4.0</string>
+<key>CFBundleShortVersionString</key><string>2.4.0</string>
 <key>CFBundleURLTypes</key>
 <array><dict>
 <key>CFBundleURLName</key><string>Web URL</string>
@@ -67,12 +67,12 @@ PLIST
   pkgbuild --analyze --root "$stage/root" "$stage/components.plist"
   /usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$stage/components.plist"
   pkgbuild --root "$stage/root" --component-plist "$stage/components.plist" \
-    --identifier io.browserust.Browserust --version 2.3.0 --install-location /Applications "dist/Browserust-2.3.0-macOS-$(uname -m).pkg"
+    --identifier io.browserust.Browserust --version 2.4.0 --install-location /Applications "dist/Browserust-2.4.0-macOS-$(uname -m).pkg"
   if [[ ${BROWSERUST_PACKAGE_ONLY:-} == true ]]; then
     exit 0
   fi
   if [[ ${GITHUB_ACTIONS:-} == true ]]; then
-    sudo installer -pkg "dist/Browserust-2.3.0-macOS-$(uname -m).pkg" -target /
+    sudo installer -pkg "dist/Browserust-2.4.0-macOS-$(uname -m).pkg" -target /
     plist=/Applications/Browserust.app/Contents/Info.plist
     cmp "$app/Info.plist" "$plist"
     plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.1 raw -o - "$plist" | grep -qx https

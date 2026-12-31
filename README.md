@@ -2,7 +2,7 @@
 
 Browserust is a desktop browser for Windows, Linux and macOS. Its interface and application logic are written in Rust. It uses the system web engine through Wry, so a new tab can show a full start page without starting a web content process.
 
-[Download 2.3.0](https://github.com/veki34715-create/browserust/releases/tag/v2.3.0) · [Installer checks](https://github.com/veki34715-create/browserust/actions/workflows/build.yml) · [MIT license](LICENSE)
+[Download 2.4.0](https://github.com/veki34715-create/browserust/releases/tag/v2.4.0) · [Installer checks](https://github.com/veki34715-create/browserust/actions/workflows/build.yml) · [MIT license](LICENSE)
 
 ![Browserust 2.0 with a personalized start page](assets/preview.png)
 
@@ -10,16 +10,24 @@ Browserust is a desktop browser for Windows, Linux and macOS. Its interface and 
 
 | System | Installer | Runtime |
 | --- | --- | --- |
-| Windows x64 | [Setup EXE](https://github.com/veki34715-create/browserust/releases/download/v2.3.0/Browserust-2.3.0-Windows-x64.exe) | WebView2 |
-| Ubuntu 24.04 x64 | [Debian package](https://github.com/veki34715-create/browserust/releases/download/v2.3.0/Browserust-2.3.0-Ubuntu24-amd64.deb) | WebKitGTK 4.1 and X11 or XWayland |
-| macOS Apple Silicon | [ARM64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.3.0/Browserust-2.3.0-macOS-arm64.pkg) | WKWebView |
-| macOS Intel | [x86_64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.3.0/Browserust-2.3.0-macOS-x86_64.pkg) | WKWebView |
+| Windows x64 | [Setup EXE](https://github.com/veki34715-create/browserust/releases/download/v2.4.0/Browserust-2.4.0-Windows-x64.exe) | WebView2 |
+| Ubuntu 24.04 x64 | [Debian package](https://github.com/veki34715-create/browserust/releases/download/v2.4.0/Browserust-2.4.0-Ubuntu24-amd64.deb) | WebKitGTK 4.1 and X11 or XWayland |
+| macOS Apple Silicon | [ARM64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.4.0/Browserust-2.4.0-macOS-arm64.pkg) | WKWebView |
+| macOS Intel | [x86_64 PKG](https://github.com/veki34715-create/browserust/releases/download/v2.4.0/Browserust-2.4.0-macOS-x86_64.pkg) | WKWebView |
 
-Close Browserust before installing an update. These installers have no verified publisher signature or Apple notarization. Windows and macOS may warn or block installation. The Mac app has an ad hoc signature. Use the [SHA-256 checksums](https://github.com/veki34715-create/browserust/releases/download/v2.3.0/SHA256SUMS.txt) to check your download.
+Close Browserust before installing an update. These installers have no verified publisher signature or Apple notarization. Windows and macOS may warn or block installation. The Mac app has an ad hoc signature. Use the [SHA-256 checksums](https://github.com/veki34715-create/browserust/releases/download/v2.4.0/SHA256SUMS.txt) to check your download.
 
-On Ubuntu, run `sudo apt install ./Browserust-2.3.0-Ubuntu24-amd64.deb` in the download folder.
+On Ubuntu, run `sudo apt install ./Browserust-2.4.0-Ubuntu24-amd64.deb` in the download folder.
 
-## What's new in 2.3.0
+## What's new in 2.4.0
+
+- **Full-page settings** — Press Ctrl+, (Cmd+, on Mac) to open the searchable Settings tab. Personalize your local profile, choose your startup pages, set a download folder, change text size and tune history, tabs and media in Advanced. No Browserust account required.
+- **[Import data](docs/migration.md)** — Review bookmarks, history and compatible settings from another profile. Bring over open tabs with a local export, and import saved sign-ins from a password CSV into your encrypted vault. Sites may require you to sign in again.
+- **[Updates](docs/updates.md)** — Install 2.4.0 once if you have an earlier version. From then on Windows checks for signed updates at startup and installs verified replacements automatically where possible. macOS and Ubuntu offer the new installer on launch. Manage startup checks in About Browserust.
+
+![Settings open as a full Browserust tab](assets/settings.png)
+
+## More features
 
 - **Downloads** — Choose the destination folder for each file. The toolbar and Downloads panel show transferred bytes and, when available, the total and percentage. Windows reads live transfer state and Linux uses engine progress events. On Windows choose **Pause**, **Resume**, **Cancel** or **Review** in Downloads. If a security warning appears, review it before closing the tab. Linux also offers **Cancel**. On macOS, the file size is shown as it becomes available, without an estimated total. Use the folder icon beside a finished download to open its location. The × removes a record from the list. The trash button permanently deletes the file after confirmation.
 - **Address bar** — Click the address or press Ctrl+L to select it, copy it or type a replacement. Click again to position the caret.
@@ -47,7 +55,7 @@ On Ubuntu, run `sudo apt install ./Browserust-2.3.0-Ubuntu24-amd64.deb` in the d
 ## Privacy tools
 
 - **Ad blocker** — The shield is on by default for all sites, including private tabs. It checks requests, rejects known ad pop-ups and hides ad slots even when a page inserts them later. You can block an additional domain, pause filtering for one exact site or turn it off globally. Reload the page after a change. See [how filtering works](docs/filtering.md) for YouTube support and limits.
-- **Password vault** — Open **Menu → Password vault**. Create a passphrase of at least 12 characters. Add a login or generate a 24-character password. The vault hides the page while open, reveals a password for up to 15 seconds on request, and locks when you leave it, switch tabs or spend two minutes idle. Save edits before leaving. Password entry is manual. Browserust does not capture site logins, copy vault passwords to the clipboard or inject them into pages.
+- **Password vault** — Open **Menu → Password vault**. Create a passphrase of at least 12 characters. Add a login or generate a 24-character password. The vault hides the page while open, reveals a password for up to 15 seconds on request, and locks when you leave it, switch tabs or spend two minutes idle. Save edits before leaving. Use manual entry or import a password CSV. Browserust does not capture site logins, copy vault passwords to the clipboard or inject them into pages.
 - **Storage** — The vault stores both login metadata and passwords in a separate encrypted file called `vault.br` beside `profile.json`. It uses [Argon2id](https://www.rfc-editor.org/rfc/rfc9106.html#section-4) with 64 MiB of memory, three passes and four lanes, plus [XChaCha20-Poly1305](https://docs.rs/chacha20poly1305/0.10.1/chacha20poly1305/) with a fresh nonce on each save. Browserust has no sync or recovery service. **Losing the passphrase or the file means losing access.** Check your own OS backup and folder sync settings. A temporary profile is discarded on exit.
 - **Network** — No Browserust account, telemetry, remote rule downloads or cloud database. Search suggestions stay local. Searches go to your selected provider. The optional speed test opens Cloudflare when clicked. Sites, extensions, operating systems and system engines can make their own network requests.
 
@@ -108,7 +116,7 @@ Browserust keeps preferences, saved tab groups, bookmarks, reading links, up to 
 
 Private tabs request the platform's private browsing mode and skip Browserust history, bookmarks, groups, session restore and the download list. Files you download still remain on disk. Private browsing does not hide traffic from websites or network operators. Clear history and engine site data separately under **Privacy**.
 
-The platform engines contain non-Rust components. Website compatibility, permissions, pop-ups, downloads, background activity and media support vary by engine. Windows uses WebView2 for compatible Chromium extensions. Existing installations retain their selected profile. Only load trusted code. Keep the system engine updated and check the release page for app updates.
+The platform engines contain non-Rust components. Website compatibility, permissions, pop-ups, downloads, background activity and media support vary by engine. Windows uses WebView2 for compatible Chromium extensions. Existing installations retain their selected profile. Only load trusted code. Keep the system engine updated and use About Browserust to check for app updates.
 
 ## Build and test
 

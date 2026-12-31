@@ -420,7 +420,9 @@ impl Browser {
     }
     pub fn tab_icon(&self, p: &Painter, tab: &Tab, pos: Pos2) {
         let t = self.theme();
-        if tab.private {
+        if tab.settings {
+            self.art.icon(p, "settings", pos, 18., t.accent)
+        } else if tab.private {
             self.art.icon(
                 p,
                 "hat-glasses",

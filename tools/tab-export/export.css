@@ -1,0 +1,6 @@
+body {color-scheme: dark; font: 14px/1.5 system-ui; background:#15191a; color:#e7eeed; width:304px; margin:22px}
+p {color:#bfcac9}
+h1 {font-size:20px}
+button {border:0; border-radius:12px; font:inherit; font-weight:650; padding:10px 24px; color:#141818; background:#a1cbc6; cursor:pointer}
+button:disabled {opacity:.55}
+button:hover {background:#c2eee9}
